@@ -78,7 +78,9 @@
       {{ running ? '正在生成…' : '生成聚餐方案' }}
     </button>
 
-    <div class="card" v-for="p in picks" :key="p.key">
+    <p class="places-note" v-if="nearbyUsed > 0">· 结合了附近 {{ nearbyUsed }} 家好评餐厅</p>
+
+    <div v-for="(p, idx) in picks" :key="p.key" class="card pick-card">
       <div class="pick-title">{{ p.title }}</div>
       <div class="pick-dish">{{ p.dish }}</div>
       <div class="row">
@@ -86,13 +88,31 @@
       </div>
       <p class="pick-reason">{{ p.reason }}</p>
       <p class="pick-notes" v-if="p.notes">备注：{{ p.notes }}</p>
+      <a v-if="p.mapsUrl" :href="p.mapsUrl" target="_blank" class="maps-link" @click.stop>Google Maps 查看 →</a>
+    </div>
+
+    <div v-if="picks.length" class="card refine">
+      <div class="q-title">换一批？告诉 Agent 想要什么方向</div>
+      <button class="btn-ghost slim" @click="generate('healthier')">🥗 想更健康的</button>
+      <button class="btn-ghost slim" @click="generate('tastier')">😋 更符合口味的</button>
+      <button class="btn-ghost slim" @click="generate(null)">↻ 直接换一批</button>
+      <div class="refine-input-row">
+        <input
+          v-model="refineText"
+          class="refine-input"
+          placeholder="输入更多需求，回车发送…"
+          maxlength="200"
+          @keyup.enter="submitRefineText"
+        />
+        <button class="btn-send" @click="submitRefineText">发送</button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
 import { reactive, ref, onMounted } from 'vue'
-import { getProfile, decodeProfileText } from '../services/store.js'
+import { getProfile, decodeProfileText, getSavedLocation, requestGeolocation } from '../services/store.js'
 import { party as callParty } from '../services/agent.js'
 
 const cuisineOptions = ['川菜', '粤菜', '湘菜', '本帮菜', '杭帮菜', '西北', '东北', '日料', '韩料', '东南亚', '西餐', '快餐']
@@ -105,8 +125,9 @@ const members = ref([])
 const party = reactive({ scene: '餐厅', budget: '40~80 元' })
 const picks = ref([])
 const running = ref(false)
+const nearbyUsed = ref(0)
+const refineText = ref('')
 
-// "我"的画像：从 profile 读取，不在界面显示卡片，但生成时自动合并
 let meProfile = null
 onMounted(() => {
   const my = getProfile() || {}
@@ -137,7 +158,7 @@ function nextFriendName() {
   return '朋友 ' + (members.value.length + 1)
 }
 
-function addMember() { members.value.push(newMember({})) }
+function addMember() { members.value.push(newMember({ name: nextFriendName() })) }
 function removeMember(idx) { members.value.splice(idx, 1) }
 function addTag(m, field, v) { if (!m[field].includes(v)) m[field].push(v) }
 function removeTag(m, field, v) {
@@ -162,20 +183,39 @@ function importFor(m) {
   alert('已导入。核对信息后再生成方案。')
 }
 
-async function generate() {
+async function generate(refineHint) {
   running.value = true
   picks.value = []
+  const wantsPlaces = party.scene === '餐厅'
+  let loc = wantsPlaces ? getSavedLocation() : null
+  if (wantsPlaces && !loc) loc = await requestGeolocation()
   const allMembers = [meProfile, ...members.value.map(m => ({
     name: m.name || nextFriendName(),
     cuisines: m.cuisines, spicy: m.spicy,
     allergies: m.allergies, taboos: m.taboos,
     healthPrefs: m.healthPrefs
   }))]
-  const payload = { members: allMembers, party: { ...party } }
-  const r = await callParty(payload)
+  const r = await callParty({
+    members: allMembers,
+    party: { ...party },
+    location: loc,
+    refineHint,
+    seed: Math.floor(Math.random() * 100000)
+  })
   running.value = false
-  if (r && r.ok) picks.value = r.data.picks || []
-  else alert('生成失败，请稍后再试')
+  if (r && r.ok) {
+    picks.value = r.data.picks || []
+    nearbyUsed.value = (r.meta && r.meta.nearbyPlacesCount) || 0
+  } else {
+    alert('生成失败，请稍后再试')
+  }
+}
+
+function submitRefineText() {
+  const val = refineText.value.trim()
+  if (!val) return
+  refineText.value = ''
+  generate(val)
 }
 </script>
 
@@ -197,6 +237,7 @@ async function generate() {
   color: #2a1e17; font-size: 13px;
   padding: 0 18px; border-radius: 999px; cursor: pointer;
 }
+.pick-card { padding: 32px 0; }
 .pick-title {
   color: #c46a3a; font-size: 12px;
   font-weight: 400; letter-spacing: 0.1em;
@@ -210,4 +251,40 @@ async function generate() {
 .pick-reason { color: #5a4a3f; font-size: 14px; line-height: 1.7; margin: 10px 0; }
 .pick-notes { color: #a89684; font-size: 13px; margin: 10px 0 0; font-style: italic; }
 .danger-tag { border-color: rgba(160,74,58,0.2); color: #a04a3a; }
+.places-note {
+  color: #a89684; font-size: 12px;
+  letter-spacing: 0.06em; margin: 0 0 8px 0;
+}
+.maps-link {
+  display: inline-block; margin-top: 12px;
+  color: #4285F4; font-size: 13px; text-decoration: none;
+  border-bottom: 1px solid rgba(66,133,244,0.3);
+}
+.maps-link:hover { color: #2a5bbf; border-color: rgba(42,91,191,0.5); }
+.refine .q-title {
+  font-size: 12px; color: #a89684;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  margin-bottom: 16px; font-weight: 400;
+}
+.btn-ghost.slim { padding: 12px 0; font-size: 14px; }
+.refine-input-row {
+  display: flex; align-items: center; gap: 12px;
+  margin-top: 16px; padding-top: 16px;
+  border-top: 1px solid rgba(168,150,132,0.15);
+}
+.refine-input {
+  flex: 1; padding: 10px 14px; font-size: 14px;
+  border: 1px solid rgba(168,150,132,0.3); border-radius: 10px;
+  background: rgba(245,241,238,0.6); color: #2a1e17;
+  outline: none; font-family: inherit;
+}
+.refine-input::placeholder { color: #a89684; }
+.refine-input:focus { border-color: #c46a3a; }
+.btn-send {
+  padding: 10px 20px; font-size: 13px; font-weight: 400;
+  color: #fff; background: #c46a3a; border: none;
+  border-radius: 10px; cursor: pointer; white-space: nowrap;
+  font-family: inherit; letter-spacing: 0.04em;
+}
+.btn-send:hover { background: #a85530; }
 </style>

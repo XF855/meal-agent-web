@@ -152,7 +152,8 @@ const SCHEMAS = {
               dish:   { type: 'string' },
               reason: { type: 'string' },
               budget: { type: 'string' },
-              notes:  { type: 'string' }
+              notes:  { type: 'string' },
+              placeId: { type: 'string' }
             },
             required: ['key', 'title', 'dish', 'reason', 'budget']
           }
@@ -452,6 +453,63 @@ export default async function handler(req, res) {
     }
 
     if (action === 'party') {
+      const scene = (payload && payload.party && payload.party.scene) || ''
+      const loc = (payload && payload.location) || null
+      const placesForMatching = []
+      if (loc && loc.lat && loc.lng && scene === '餐厅') {
+        try {
+          const places = await fetchNearbyRestaurants(loc, scene)
+          console.log('[party] nearby places returned:', places.length)
+          if (places && places.length) {
+            placesForMatching.push(...places)
+            const shuffled = [...places].sort(() => Math.random() - 0.5)
+            const enriched = Object.assign({
+              task: '为多人聚餐生成三选一。先合并所有参与者画像：找出共同可吃的菜系；把任一人的过敏和忌口作为硬性排除；预算取多人平均。dish 格式"店名 · 菜品"，尽量从 nearbyPlaces 选店。reason 提评分和距离。'
+            }, payload || {}, {
+              nearbyPlaces: shuffled.slice(0, 4).map(p => ({
+                name: p.name,
+                placeId: p.placeId,
+                dishes: p.typicalDishes
+              }))
+            })
+            try {
+              const data = await callClaude(enriched, 'party')
+              if (data && Array.isArray(data.picks)) {
+                for (const pick of data.picks) {
+                  if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
+                    pick.mapsUrl = makeMapsUrl(pick.placeId)
+                    continue
+                  }
+                  const dish = pick.dish || ''
+                  const dishShop = dish.split(/[·・]/)[0].trim()
+                  for (const pl of placesForMatching) {
+                    if (!pl.name || !pl.placeId) continue
+                    const short = pl.name.replace(/[（(][^)）]*[)）]/g, '').replace(/[·・].*/, '').trim()
+                    if (short.includes(dishShop) || dishShop.includes(short) || dish.includes(short) || dish.includes(pl.name)) {
+                      pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name)
+                      break
+                    }
+                  }
+                  if (!pick.mapsUrl) {
+                    const usedIds = new Set(data.picks.map(p => p.placeId).filter(Boolean))
+                    const fb = placesForMatching.find(p => p.placeId && !usedIds.has(p.placeId))
+                    if (fb) { pick.mapsUrl = makeMapsUrl(fb.placeId, fb.name); usedIds.add(fb.placeId) }
+                  }
+                }
+                const nearbyLinks = placesForMatching.slice(0, 4).map(p => ({
+                  name: p.name, rating: p.rating, distanceMeters: p.distanceMeters,
+                  mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name) : null
+                })).filter(l => l.mapsUrl)
+                return res.status(200).json({
+                  ok: true, source: 'claude', data,
+                  meta: { nearbyPlacesCount: placesForMatching.length, nearbyLinks }
+                })
+              }
+            } catch (e) { console.error('party claude error:', e.message) }
+          }
+        } catch (e) { console.error('party places error:', e.message) }
+      }
+      // fallback: no location / not restaurant / places failed
       try {
         const data = await callClaude(
           Object.assign({
