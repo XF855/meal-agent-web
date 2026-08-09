@@ -54,7 +54,7 @@
 
       <div class="section-label">导入朋友分享的画像文本</div>
       <div class="add-row">
-        <input class="input" placeholder="粘贴 MEAL1:... 或直接粘 JSON" v-model="m._importDraft"/>
+        <input class="input" placeholder="粘贴导出的画像文本或直接粘 JSON" v-model="m._importDraft"/>
         <button class="add-btn" @click="importFor(m)">导入</button>
       </div>
     </div>

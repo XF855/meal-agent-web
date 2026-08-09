@@ -121,7 +121,7 @@ export function exportProfileText() {
   }
   const json = JSON.stringify(payload)
   // 使用 URL 安全 base64，方便通过短信/微信复制
-  return 'MEAL1:' + btoa(unescape(encodeURIComponent(json)))
+  return btoa(unescape(encodeURIComponent(json)))
 }
 
 // 解码分享文本 → 画像对象；失败返回 null
