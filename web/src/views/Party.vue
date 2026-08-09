@@ -129,7 +129,7 @@ function newMember(base) {
     isMe: !!(base && base.isMe),
     name: (base && base.name) || '',
     cuisines: (base && base.cuisines) || [],
-    spicy: (base && base.spicy) != null ? base.spicy : 1,
+    spicy: (base && 'spicy' in base) ? base.spicy : 1,
     allergies: (base && base.allergies) || [],
     taboos: (base && base.taboos) || [],
     healthPrefs: (base && base.healthPrefs) || [],
@@ -146,12 +146,11 @@ onMounted(() => {
     isMe: true,
     name: '我',
     cuisines: (my.prefer && my.prefer.cuisines) || [],
-    spicy: (my.prefer && my.prefer.spicy) != null ? my.prefer.spicy : 1,
+    spicy: (my.prefer && my.prefer.spicy) != null ? my.prefer.spicy : null,
     allergies: (my.basic && my.basic.allergies) || [],
     taboos: (my.basic && my.basic.taboos) || [],
     healthPrefs: (my.basic && my.basic.healthPrefs) || []
   }))
-  addMember()
 })
 
 function addMember() { members.value.push(newMember({ name: nextFriendName() })) }
