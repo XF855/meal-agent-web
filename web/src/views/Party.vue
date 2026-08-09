@@ -69,8 +69,16 @@
       </div>
       <div class="section-label">人均预算</div>
       <div class="row">
-        <span v-for="o in ['≤ 40 元','40~80 元','80~150 元','≥ 150 元']" :key="o" class="tag"
-              :class="{active: party.budget === o}" @click="party.budget = o">{{ o }}</span>
+        <span v-for="o in budgetOptions" :key="o" class="tag"
+              :class="{active: budgetMode === 'preset' && party.budget === o}"
+              @click="setBudget(o)">{{ o }}</span>
+        <span class="tag" :class="{active: budgetMode === 'custom'}" @click="budgetMode = 'custom'">自定义</span>
+      </div>
+      <div v-if="budgetMode === 'custom'" class="budget-custom">
+        <input class="input budget-num" type="number" placeholder="下限" v-model="budgetMin" @change="saveBudgetCustom"/>
+        <span class="budget-dash">—</span>
+        <input class="input budget-num" type="number" placeholder="上限" v-model="budgetMax" @change="saveBudgetCustom"/>
+        <span class="budget-unit">元/人</span>
       </div>
     </div>
 
@@ -127,6 +135,10 @@ const picks = ref([])
 const running = ref(false)
 const nearbyUsed = ref(0)
 const refineText = ref('')
+const budgetMode = ref('preset')
+const budgetMin = ref('')
+const budgetMax = ref('')
+const budgetOptions = ['≤ 40 元', '40~80 元', '80~150 元', '≥ 150 元']
 
 let meProfile = null
 onMounted(() => {
@@ -158,6 +170,15 @@ function nextFriendName() {
   return '朋友 ' + (members.value.length + 1)
 }
 
+function setBudget(val) {
+  budgetMode.value = 'preset'
+  party.budget = val
+}
+function saveBudgetCustom() {
+  const min = budgetMin.value.trim()
+  const max = budgetMax.value.trim()
+  party.budget = (min && max) ? `${min}~${max} 元` : (min ? `≥ ${min} 元` : (max ? `≤ ${max} 元` : ''))
+}
 function addMember() { members.value.push(newMember({ name: nextFriendName() })) }
 function removeMember(idx) { members.value.splice(idx, 1) }
 function addTag(m, field, v) { if (!m[field].includes(v)) m[field].push(v) }
@@ -287,4 +308,14 @@ function submitRefineText() {
   font-family: inherit; letter-spacing: 0.04em;
 }
 .btn-send:hover { background: #a85530; }
+.budget-custom {
+  display: flex; align-items: center; gap: 8px; margin-top: 12px;
+}
+.budget-num {
+  width: 100px; text-align: center; -moz-appearance: textfield; appearance: textfield;
+}
+.budget-num::-webkit-outer-spin-button,
+.budget-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.budget-dash { color: #a89684; }
+.budget-unit { color: #5a4a3f; font-size: 13px; }
 </style>
