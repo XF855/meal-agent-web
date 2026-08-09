@@ -380,7 +380,7 @@ export default async function handler(req, res) {
             // 优先用 Claude 直接返回的 placeId
             if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
               const mp = placesForMatching.find(p => p.placeId === pick.placeId)
-              pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null)
+              pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null, mp ? mp.googleMapsUri : null)
               console.log('[maps] Claude returned placeId:', pick.placeId)
               continue
             }
@@ -403,7 +403,7 @@ export default async function handler(req, res) {
                 || (head2 && short.includes(head2))
                 || (head2 && pl.name.includes(head2))
               if (matched) {
-                pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name, pl.lat, pl.lng)
+                pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name, pl.lat, pl.lng, pl.googleMapsUri)
                 console.log('[maps] matched:', dishShop, '->', short, pl.name)
                 break
               }
@@ -418,7 +418,7 @@ export default async function handler(req, res) {
             if (pick.mapsUrl) continue
             const fallback = placesForMatching.find(p => p.placeId && !usedIds.has(p.placeId))
             if (fallback) {
-              pick.mapsUrl = makeMapsUrl(fallback.placeId, fallback.name, fallback.lat, fallback.lng)
+              pick.mapsUrl = makeMapsUrl(fallback.placeId, fallback.name, fallback.lat, fallback.lng, fallback.googleMapsUri)
               usedIds.add(fallback.placeId)
               console.log('[maps] fallback assigned:', fallback.name)
             }
@@ -427,7 +427,7 @@ export default async function handler(req, res) {
             name: p.name,
             rating: p.rating,
             distanceMeters: p.distanceMeters,
-            mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng) : null
+            mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng, p.googleMapsUri) : null
           })).filter(l => l.mapsUrl)
           return res.status(200).json({
             ok: true, source: 'claude', data,
@@ -479,7 +479,7 @@ export default async function handler(req, res) {
                 for (const pick of data.picks) {
                   if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
                     const mp = placesForMatching.find(p => p.placeId === pick.placeId)
-                    pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null)
+                    pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null, mp ? mp.googleMapsUri : null)
                     continue
                   }
                   const dish = pick.dish || ''
@@ -488,19 +488,19 @@ export default async function handler(req, res) {
                     if (!pl.name || !pl.placeId) continue
                     const short = pl.name.replace(/[（(][^)）]*[)）]/g, '').replace(/[·・].*/, '').trim()
                     if (short.includes(dishShop) || dishShop.includes(short) || dish.includes(short) || dish.includes(pl.name)) {
-                      pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name, pl.lat, pl.lng)
+                      pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name, pl.lat, pl.lng, pl.googleMapsUri)
                       break
                     }
                   }
                   if (!pick.mapsUrl) {
                     const usedIds = new Set(data.picks.map(p => p.placeId).filter(Boolean))
                     const fb = placesForMatching.find(p => p.placeId && !usedIds.has(p.placeId))
-                    if (fb) { pick.mapsUrl = makeMapsUrl(fb.placeId, fb.name, fb.lat, fb.lng); usedIds.add(fb.placeId) }
+                    if (fb) { pick.mapsUrl = makeMapsUrl(fb.placeId, fb.name, fb.lat, fb.lng, fb.googleMapsUri); usedIds.add(fb.placeId) }
                   }
                 }
                 const nearbyLinks = placesForMatching.slice(0, 4).map(p => ({
                   name: p.name, rating: p.rating, distanceMeters: p.distanceMeters,
-                  mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng) : null
+                  mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng, p.googleMapsUri) : null
                 })).filter(l => l.mapsUrl)
                 return res.status(200).json({
                   ok: true, source: 'claude', data,
@@ -599,7 +599,7 @@ function enrichPicksWithMapsUrl(picks, places) {
   picks.forEach(pick => {
     if (pick.placeId) {
       const mp = places.find(p => p.placeId === pick.placeId)
-      pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null)
+      pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null, mp ? mp.googleMapsUri : null)
       console.log('[maps] pick has placeId:', pick.placeId)
       return
     }
@@ -611,7 +611,7 @@ function enrichPicksWithMapsUrl(picks, places) {
       return shortName && dish.includes(shortName)
     })
     if (match && match.placeId) {
-      pick.mapsUrl = makeMapsUrl(match.placeId, match.name, match.lat, match.lng)
+      pick.mapsUrl = makeMapsUrl(match.placeId, match.name, match.lat, match.lng, match.googleMapsUri)
       console.log('[maps] matched by name:', match.name)
     } else {
       console.log('[maps] no match for dish:', dish.slice(0, 40))
@@ -619,7 +619,8 @@ function enrichPicksWithMapsUrl(picks, places) {
   })
 }
 
-function makeMapsUrl(placeId, name, lat, lng) {
+function makeMapsUrl(placeId, name, lat, lng, googleMapsUri) {
+  if (googleMapsUri) return googleMapsUri
   if (lat != null && lng != null) {
     const label = name ? encodeURIComponent(name) : ''
     return 'https://www.google.com/maps?q=' + lat + ',' + lng + (label ? '+(' + label + ')' : '')
@@ -660,7 +661,8 @@ async function fetchNearbyRestaurants(loc, scene) {
     'places.priceLevel',
     'places.location',
     'places.formattedAddress',
-    'places.currentOpeningHours.openNow'
+    'places.currentOpeningHours.openNow',
+    'places.googleMapsUri'
   ].join(',')
 
   const res = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
@@ -697,7 +699,8 @@ async function fetchNearbyRestaurants(loc, scene) {
         openNow: !!(p.currentOpeningHours && p.currentOpeningHours.openNow),
         address: p.formattedAddress || '',
         distanceMeters: Math.round(dm),
-        typicalDishes: dishHintByType(p.primaryType || (p.types && p.types[0]) || '')
+        typicalDishes: dishHintByType(p.primaryType || (p.types && p.types[0]) || ''),
+        googleMapsUri: p.googleMapsUri || ''
       }
     })
     // 大陆 Google Places 覆盖稀疏，放宽评级和评分数阈值
