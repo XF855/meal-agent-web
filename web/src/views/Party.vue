@@ -1,78 +1,62 @@
 <template>
   <div>
     <h1 class="title">聚餐决定</h1>
-    <p class="subtitle">加入所有参与者，Agent 会合并大家的口味、避开每个人的过敏和忌口。</p>
+    <p class="subtitle">加入所有参与者，Agent 会合并大家的口味、避开每个人的过敏和忌口。你的个人画像会自动纳入，无需重复填写。</p>
 
-    <!-- 参与者列表 -->
+    <!-- 朋友列表 -->
     <div class="card" v-for="(m, idx) in members" :key="m.id">
       <div class="head">
         <div class="member-name">
-          <span class="badge" v-if="m.isMe">我</span>
           <input class="input inline" v-model="m.name" placeholder="参与者昵称"/>
         </div>
-        <button class="act danger" v-if="!m.isMe" @click="removeMember(idx)">删除</button>
+        <button class="act danger" @click="removeMember(idx)">删除</button>
       </div>
 
-      <!-- 朋友画像编辑区（"我"的卡片只显示，不可编辑） -->
-      <template v-if="!m.isMe">
-        <div class="section-label">这位朋友的画像</div>
-        <div class="row">
-          <span v-for="c in m.cuisines" :key="c" class="tag active" @click="removeTag(m, 'cuisines', c)">
-            {{ c }} ×
-          </span>
-          <span v-for="c in cuisineOptions" :key="'ck-'+c"
-                v-show="!m.cuisines.includes(c)"
-                class="tag" @click="addTag(m, 'cuisines', c)">{{ c }}</span>
-        </div>
+      <div class="section-label">这位朋友的画像</div>
+      <div class="row">
+        <span v-for="c in m.cuisines" :key="c" class="tag active" @click="removeTag(m, 'cuisines', c)">
+          {{ c }} ×
+        </span>
+        <span v-for="c in cuisineOptions" :key="'ck-'+c"
+              v-show="!m.cuisines.includes(c)"
+              class="tag" @click="addTag(m, 'cuisines', c)">{{ c }}</span>
+      </div>
 
-        <div class="section-label">辣度</div>
-        <div class="row">
-          <span v-for="s in spicyOptions" :key="s.v" class="tag"
-                :class="{active: m.spicy === s.v}" @click="m.spicy = s.v">{{ s.label }}</span>
-        </div>
+      <div class="section-label">辣度</div>
+      <div class="row">
+        <span v-for="s in spicyOptions" :key="s.v" class="tag"
+              :class="{active: m.spicy === s.v}" @click="m.spicy = s.v">{{ s.label }}</span>
+      </div>
 
-        <div class="section-label">过敏</div>
-        <div class="row">
-          <span v-for="a in m.allergies" :key="a" class="tag active danger-tag" @click="removeTag(m, 'allergies', a)">
-            {{ a }} ×
-          </span>
-        </div>
-        <div class="add-row">
-          <input class="input" placeholder="例如：花生，回车添加" v-model="m._allergyDraft"
-                 @keyup.enter="pushDraft(m, 'allergies', '_allergyDraft')"/>
-          <button class="add-btn" @click="pushDraft(m, 'allergies', '_allergyDraft')">添加</button>
-        </div>
+      <div class="section-label">过敏</div>
+      <div class="row">
+        <span v-for="a in m.allergies" :key="a" class="tag active danger-tag" @click="removeTag(m, 'allergies', a)">
+          {{ a }} ×
+        </span>
+      </div>
+      <div class="add-row">
+        <input class="input" placeholder="例如：花生，回车添加" v-model="m._allergyDraft"
+               @keyup.enter="pushDraft(m, 'allergies', '_allergyDraft')"/>
+        <button class="add-btn" @click="pushDraft(m, 'allergies', '_allergyDraft')">添加</button>
+      </div>
 
-        <div class="section-label">忌口</div>
-        <div class="row">
-          <span v-for="a in m.taboos" :key="a" class="tag active" @click="removeTag(m, 'taboos', a)">
-            {{ a }} ×
-          </span>
-        </div>
-        <div class="add-row">
-          <input class="input" placeholder="例如：不吃牛肉，回车添加" v-model="m._tabooDraft"
-                 @keyup.enter="pushDraft(m, 'taboos', '_tabooDraft')"/>
-          <button class="add-btn" @click="pushDraft(m, 'taboos', '_tabooDraft')">添加</button>
-        </div>
+      <div class="section-label">忌口</div>
+      <div class="row">
+        <span v-for="a in m.taboos" :key="a" class="tag active" @click="removeTag(m, 'taboos', a)">
+          {{ a }} ×
+        </span>
+      </div>
+      <div class="add-row">
+        <input class="input" placeholder="例如：不吃牛肉，回车添加" v-model="m._tabooDraft"
+               @keyup.enter="pushDraft(m, 'taboos', '_tabooDraft')"/>
+        <button class="add-btn" @click="pushDraft(m, 'taboos', '_tabooDraft')">添加</button>
+      </div>
 
-        <div class="section-label">导入朋友分享的画像文本</div>
-        <div class="add-row">
-          <input class="input" placeholder="粘贴 MEAL1:... 或直接粘 JSON" v-model="m._importDraft"/>
-          <button class="add-btn" @click="importFor(m)">导入</button>
-        </div>
-      </template>
-      <template v-else>
-        <div class="section-label">我的口味（来自个人画像）</div>
-        <div class="row">
-          <span v-for="c in m.cuisines" :key="c" class="tag active readonly">{{ c }}</span>
-          <span v-if="!m.cuisines.length" class="tag readonly">未设置</span>
-        </div>
-        <div class="row" style="margin-top:6px;">
-          <span class="tag active readonly">{{ spicyOptions.find(s => s.v === m.spicy)?.label || '未设置' }}</span>
-          <span v-for="a in m.allergies" :key="'al-'+a" class="tag active danger-tag readonly">{{ a }}</span>
-          <span v-for="a in m.taboos" :key="'tb-'+a" class="tag active readonly">{{ a }}</span>
-        </div>
-      </template>
+      <div class="section-label">导入朋友分享的画像文本</div>
+      <div class="add-row">
+        <input class="input" placeholder="粘贴 MEAL1:... 或直接粘 JSON" v-model="m._importDraft"/>
+        <button class="add-btn" @click="importFor(m)">导入</button>
+      </div>
     </div>
 
     <button class="btn-ghost" @click="addMember">＋ 加一位朋友</button>
@@ -122,11 +106,24 @@ const party = reactive({ scene: '餐厅', budget: '40~80 元' })
 const picks = ref([])
 const running = ref(false)
 
+// "我"的画像：从 profile 读取，不在界面显示卡片，但生成时自动合并
+let meProfile = null
+onMounted(() => {
+  const my = getProfile() || {}
+  meProfile = {
+    name: '我', isMe: true,
+    cuisines: (my.prefer && my.prefer.cuisines) || [],
+    spicy: (my.prefer && my.prefer.spicy) != null ? my.prefer.spicy : null,
+    allergies: (my.basic && my.basic.allergies) || [],
+    taboos: (my.basic && my.basic.taboos) || [],
+    healthPrefs: (my.basic && my.basic.healthPrefs) || []
+  }
+})
+
 let idSeq = 0
 function newMember(base) {
   return {
     id: ++idSeq,
-    isMe: !!(base && base.isMe),
     name: (base && base.name) || '',
     cuisines: (base && base.cuisines) || [],
     spicy: (base && 'spicy' in base) ? base.spicy : 1,
@@ -137,23 +134,10 @@ function newMember(base) {
   }
 }
 function nextFriendName() {
-  return '朋友 ' + (members.value.filter(m => !m.isMe).length + 1)
+  return '朋友 ' + (members.value.length + 1)
 }
 
-onMounted(() => {
-  const my = getProfile() || {}
-  members.value.push(newMember({
-    isMe: true,
-    name: '我',
-    cuisines: (my.prefer && my.prefer.cuisines) || [],
-    spicy: (my.prefer && my.prefer.spicy) != null ? my.prefer.spicy : null,
-    allergies: (my.basic && my.basic.allergies) || [],
-    taboos: (my.basic && my.basic.taboos) || [],
-    healthPrefs: (my.basic && my.basic.healthPrefs) || []
-  }))
-})
-
-function addMember() { members.value.push(newMember({ name: nextFriendName() })) }
+function addMember() { members.value.push(newMember({})) }
 function removeMember(idx) { members.value.splice(idx, 1) }
 function addTag(m, field, v) { if (!m[field].includes(v)) m[field].push(v) }
 function removeTag(m, field, v) {
@@ -181,15 +165,13 @@ function importFor(m) {
 async function generate() {
   running.value = true
   picks.value = []
-  const payload = {
-    members: members.value.map(m => ({
-      name: m.name, isMe: m.isMe,
-      cuisines: m.cuisines, spicy: m.spicy,
-      allergies: m.allergies, taboos: m.taboos,
-      healthPrefs: m.healthPrefs
-    })),
-    party: { ...party }
-  }
+  const allMembers = [meProfile, ...members.value.map(m => ({
+    name: m.name || nextFriendName(),
+    cuisines: m.cuisines, spicy: m.spicy,
+    allergies: m.allergies, taboos: m.taboos,
+    healthPrefs: m.healthPrefs
+  }))]
+  const payload = { members: allMembers, party: { ...party } }
   const r = await callParty(payload)
   running.value = false
   if (r && r.ok) picks.value = r.data.picks || []
@@ -200,12 +182,6 @@ async function generate() {
 <style scoped>
 .head { display: flex; align-items: center; margin-bottom: 10px; gap: 10px; }
 .member-name { display: flex; align-items: center; gap: 10px; flex: 1; }
-.badge {
-  background: #f0d9c5; color: #c46a3a;
-  border: 1px solid #f0d9c5;
-  font-size: 11px; letter-spacing: 0.06em;
-  padding: 2px 10px; border-radius: 999px;
-}
 .input.inline { flex: 1; padding: 10px 12px; font-size: 15px; background: transparent; color: #2a1e17; }
 .input.inline:focus { background: #f3ecdf; }
 .act {
@@ -234,6 +210,4 @@ async function generate() {
 .pick-reason { color: #5a4a3f; font-size: 14px; line-height: 1.7; margin: 10px 0; }
 .pick-notes { color: #a89684; font-size: 13px; margin: 10px 0 0; font-style: italic; }
 .danger-tag { border-color: rgba(160,74,58,0.2); color: #a04a3a; }
-.readonly { cursor: default; opacity: 0.85; }
-.readonly:active { opacity: 0.85; }
 </style>
