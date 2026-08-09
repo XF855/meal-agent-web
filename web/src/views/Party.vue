@@ -13,51 +13,66 @@
         <button class="act danger" v-if="!m.isMe" @click="removeMember(idx)">删除</button>
       </div>
 
-      <div class="section-label">这位朋友的画像</div>
-      <div class="row">
-        <span v-for="c in m.cuisines" :key="c" class="tag active" @click="removeTag(m, 'cuisines', c)">
-          {{ c }} ×
-        </span>
-        <span v-for="c in cuisineOptions" :key="'ck-'+c"
-              v-show="!m.cuisines.includes(c)"
-              class="tag" @click="addTag(m, 'cuisines', c)">{{ c }}</span>
-      </div>
+      <!-- 朋友画像编辑区（"我"的卡片只显示，不可编辑） -->
+      <template v-if="!m.isMe">
+        <div class="section-label">这位朋友的画像</div>
+        <div class="row">
+          <span v-for="c in m.cuisines" :key="c" class="tag active" @click="removeTag(m, 'cuisines', c)">
+            {{ c }} ×
+          </span>
+          <span v-for="c in cuisineOptions" :key="'ck-'+c"
+                v-show="!m.cuisines.includes(c)"
+                class="tag" @click="addTag(m, 'cuisines', c)">{{ c }}</span>
+        </div>
 
-      <div class="section-label">辣度</div>
-      <div class="row">
-        <span v-for="s in spicyOptions" :key="s.v" class="tag"
-              :class="{active: m.spicy === s.v}" @click="m.spicy = s.v">{{ s.label }}</span>
-      </div>
+        <div class="section-label">辣度</div>
+        <div class="row">
+          <span v-for="s in spicyOptions" :key="s.v" class="tag"
+                :class="{active: m.spicy === s.v}" @click="m.spicy = s.v">{{ s.label }}</span>
+        </div>
 
-      <div class="section-label">过敏</div>
-      <div class="row">
-        <span v-for="a in m.allergies" :key="a" class="tag active danger-tag" @click="removeTag(m, 'allergies', a)">
-          {{ a }} ×
-        </span>
-      </div>
-      <div class="add-row">
-        <input class="input" placeholder="例如：花生，回车添加" v-model="m._allergyDraft"
-               @keyup.enter="pushDraft(m, 'allergies', '_allergyDraft')"/>
-        <button class="add-btn" @click="pushDraft(m, 'allergies', '_allergyDraft')">添加</button>
-      </div>
+        <div class="section-label">过敏</div>
+        <div class="row">
+          <span v-for="a in m.allergies" :key="a" class="tag active danger-tag" @click="removeTag(m, 'allergies', a)">
+            {{ a }} ×
+          </span>
+        </div>
+        <div class="add-row">
+          <input class="input" placeholder="例如：花生，回车添加" v-model="m._allergyDraft"
+                 @keyup.enter="pushDraft(m, 'allergies', '_allergyDraft')"/>
+          <button class="add-btn" @click="pushDraft(m, 'allergies', '_allergyDraft')">添加</button>
+        </div>
 
-      <div class="section-label">忌口</div>
-      <div class="row">
-        <span v-for="a in m.taboos" :key="a" class="tag active" @click="removeTag(m, 'taboos', a)">
-          {{ a }} ×
-        </span>
-      </div>
-      <div class="add-row">
-        <input class="input" placeholder="例如：不吃牛肉，回车添加" v-model="m._tabooDraft"
-               @keyup.enter="pushDraft(m, 'taboos', '_tabooDraft')"/>
-        <button class="add-btn" @click="pushDraft(m, 'taboos', '_tabooDraft')">添加</button>
-      </div>
+        <div class="section-label">忌口</div>
+        <div class="row">
+          <span v-for="a in m.taboos" :key="a" class="tag active" @click="removeTag(m, 'taboos', a)">
+            {{ a }} ×
+          </span>
+        </div>
+        <div class="add-row">
+          <input class="input" placeholder="例如：不吃牛肉，回车添加" v-model="m._tabooDraft"
+                 @keyup.enter="pushDraft(m, 'taboos', '_tabooDraft')"/>
+          <button class="add-btn" @click="pushDraft(m, 'taboos', '_tabooDraft')">添加</button>
+        </div>
 
-      <div class="section-label">导入朋友分享的画像文本</div>
-      <div class="add-row">
-        <input class="input" placeholder="粘贴 MEAL1:... 或直接粘 JSON" v-model="m._importDraft"/>
-        <button class="add-btn" @click="importFor(m)">导入</button>
-      </div>
+        <div class="section-label">导入朋友分享的画像文本</div>
+        <div class="add-row">
+          <input class="input" placeholder="粘贴 MEAL1:... 或直接粘 JSON" v-model="m._importDraft"/>
+          <button class="add-btn" @click="importFor(m)">导入</button>
+        </div>
+      </template>
+      <template v-else>
+        <div class="section-label">我的口味（来自个人画像）</div>
+        <div class="row">
+          <span v-for="c in m.cuisines" :key="c" class="tag active readonly">{{ c }}</span>
+          <span v-if="!m.cuisines.length" class="tag readonly">未设置</span>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <span class="tag active readonly">{{ spicyOptions.find(s => s.v === m.spicy)?.label || '未设置' }}</span>
+          <span v-for="a in m.allergies" :key="'al-'+a" class="tag active danger-tag readonly">{{ a }}</span>
+          <span v-for="a in m.taboos" :key="'tb-'+a" class="tag active readonly">{{ a }}</span>
+        </div>
+      </template>
     </div>
 
     <button class="btn-ghost" @click="addMember">＋ 加一位朋友</button>
@@ -220,4 +235,6 @@ async function generate() {
 .pick-reason { color: #5a4a3f; font-size: 14px; line-height: 1.7; margin: 10px 0; }
 .pick-notes { color: #a89684; font-size: 13px; margin: 10px 0 0; font-style: italic; }
 .danger-tag { border-color: rgba(160,74,58,0.2); color: #a04a3a; }
+.readonly { cursor: default; opacity: 0.85; }
+.readonly:active { opacity: 0.85; }
 </style>

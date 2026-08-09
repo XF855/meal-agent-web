@@ -378,7 +378,7 @@ export default async function handler(req, res) {
           for (const pick of data.picks) {
             // 优先用 Claude 直接返回的 placeId
             if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
-              pick.mapsUrl = 'https://www.google.com/maps/place/?q=place_id:' + pick.placeId
+              pick.mapsUrl = makeMapsUrl(pick.placeId)
               console.log('[maps] Claude returned placeId:', pick.placeId)
               continue
             }
@@ -401,7 +401,7 @@ export default async function handler(req, res) {
                 || (head2 && short.includes(head2))
                 || (head2 && pl.name.includes(head2))
               if (matched) {
-                pick.mapsUrl = 'https://www.google.com/maps/place/?q=place_id:' + pl.placeId
+                pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name)
                 console.log('[maps] matched:', dishShop, '->', short, pl.name)
                 break
               }
@@ -416,7 +416,7 @@ export default async function handler(req, res) {
             if (pick.mapsUrl) continue
             const fallback = placesForMatching.find(p => p.placeId && !usedIds.has(p.placeId))
             if (fallback) {
-              pick.mapsUrl = 'https://www.google.com/maps/place/?q=place_id:' + fallback.placeId
+              pick.mapsUrl = makeMapsUrl(fallback.placeId, fallback.name)
               usedIds.add(fallback.placeId)
               console.log('[maps] fallback assigned:', fallback.name)
             }
@@ -425,7 +425,7 @@ export default async function handler(req, res) {
             name: p.name,
             rating: p.rating,
             distanceMeters: p.distanceMeters,
-            mapsUrl: p.placeId ? 'https://www.google.com/maps/place/?q=place_id:' + p.placeId : null
+            mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name) : null
           })).filter(l => l.mapsUrl)
           return res.status(200).json({
             ok: true, source: 'claude', data,
@@ -537,13 +537,11 @@ function slimRecommendPayload(p) {
 function enrichPicksWithMapsUrl(picks, places) {
   if (!places || !places.length) return
   picks.forEach(pick => {
-    // Claude 直接返回了 nearbyPlaces 里的 placeId
     if (pick.placeId) {
-      pick.mapsUrl = 'https://www.google.com/maps/place/?q=place_id:' + pick.placeId
+      pick.mapsUrl = makeMapsUrl(pick.placeId)
       console.log('[maps] pick has placeId:', pick.placeId)
       return
     }
-    // fallback: 用店名模糊匹配
     const dish = pick.dish || ''
     const match = places.find(pl => {
       if (!pl.name) return false
@@ -552,12 +550,17 @@ function enrichPicksWithMapsUrl(picks, places) {
       return shortName && dish.includes(shortName)
     })
     if (match && match.placeId) {
-      pick.mapsUrl = 'https://www.google.com/maps/place/?q=place_id:' + match.placeId
+      pick.mapsUrl = makeMapsUrl(match.placeId, match.name)
       console.log('[maps] matched by name:', match.name)
     } else {
       console.log('[maps] no match for dish:', dish.slice(0, 40))
     }
   })
+}
+
+function makeMapsUrl(placeId, name) {
+  const base = 'https://www.google.com/maps/search/?api=1&query_place_id=' + placeId
+  return name ? base + '&query=' + encodeURIComponent(name) : base
 }
 
 // ---------------- Google Places (New) ----------------

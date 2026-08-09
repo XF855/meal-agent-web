@@ -114,7 +114,7 @@
       <div class="grid">
         <label class="grid-item">
           <div class="ico">📷</div>拍照记录
-          <input type="file" accept="image/*" capture="environment" hidden @change="onPickPhoto"/>
+          <input type="file" accept="image/*" hidden @change="onPickPhoto"/>
         </label>
         <div class="grid-item" @click="goRecommend">
           <div class="ico">🍽</div>帮我决定
