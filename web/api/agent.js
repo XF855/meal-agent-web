@@ -379,7 +379,8 @@ export default async function handler(req, res) {
           for (const pick of data.picks) {
             // 优先用 Claude 直接返回的 placeId
             if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
-              pick.mapsUrl = makeMapsUrl(pick.placeId)
+              const mp = placesForMatching.find(p => p.placeId === pick.placeId)
+              pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null)
               console.log('[maps] Claude returned placeId:', pick.placeId)
               continue
             }
@@ -402,7 +403,7 @@ export default async function handler(req, res) {
                 || (head2 && short.includes(head2))
                 || (head2 && pl.name.includes(head2))
               if (matched) {
-                pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name)
+                pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name, pl.lat, pl.lng)
                 console.log('[maps] matched:', dishShop, '->', short, pl.name)
                 break
               }
@@ -417,7 +418,7 @@ export default async function handler(req, res) {
             if (pick.mapsUrl) continue
             const fallback = placesForMatching.find(p => p.placeId && !usedIds.has(p.placeId))
             if (fallback) {
-              pick.mapsUrl = makeMapsUrl(fallback.placeId, fallback.name)
+              pick.mapsUrl = makeMapsUrl(fallback.placeId, fallback.name, fallback.lat, fallback.lng)
               usedIds.add(fallback.placeId)
               console.log('[maps] fallback assigned:', fallback.name)
             }
@@ -426,7 +427,7 @@ export default async function handler(req, res) {
             name: p.name,
             rating: p.rating,
             distanceMeters: p.distanceMeters,
-            mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name) : null
+            mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng) : null
           })).filter(l => l.mapsUrl)
           return res.status(200).json({
             ok: true, source: 'claude', data,
@@ -477,7 +478,8 @@ export default async function handler(req, res) {
               if (data && Array.isArray(data.picks)) {
                 for (const pick of data.picks) {
                   if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
-                    pick.mapsUrl = makeMapsUrl(pick.placeId)
+                    const mp = placesForMatching.find(p => p.placeId === pick.placeId)
+                    pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null)
                     continue
                   }
                   const dish = pick.dish || ''
@@ -486,19 +488,19 @@ export default async function handler(req, res) {
                     if (!pl.name || !pl.placeId) continue
                     const short = pl.name.replace(/[（(][^)）]*[)）]/g, '').replace(/[·・].*/, '').trim()
                     if (short.includes(dishShop) || dishShop.includes(short) || dish.includes(short) || dish.includes(pl.name)) {
-                      pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name)
+                      pick.mapsUrl = makeMapsUrl(pl.placeId, pl.name, pl.lat, pl.lng)
                       break
                     }
                   }
                   if (!pick.mapsUrl) {
                     const usedIds = new Set(data.picks.map(p => p.placeId).filter(Boolean))
                     const fb = placesForMatching.find(p => p.placeId && !usedIds.has(p.placeId))
-                    if (fb) { pick.mapsUrl = makeMapsUrl(fb.placeId, fb.name); usedIds.add(fb.placeId) }
+                    if (fb) { pick.mapsUrl = makeMapsUrl(fb.placeId, fb.name, fb.lat, fb.lng); usedIds.add(fb.placeId) }
                   }
                 }
                 const nearbyLinks = placesForMatching.slice(0, 4).map(p => ({
                   name: p.name, rating: p.rating, distanceMeters: p.distanceMeters,
-                  mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name) : null
+                  mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng) : null
                 })).filter(l => l.mapsUrl)
                 return res.status(200).json({
                   ok: true, source: 'claude', data,
@@ -596,7 +598,8 @@ function enrichPicksWithMapsUrl(picks, places) {
   if (!places || !places.length) return
   picks.forEach(pick => {
     if (pick.placeId) {
-      pick.mapsUrl = makeMapsUrl(pick.placeId)
+      const mp = places.find(p => p.placeId === pick.placeId)
+      pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null)
       console.log('[maps] pick has placeId:', pick.placeId)
       return
     }
@@ -608,7 +611,7 @@ function enrichPicksWithMapsUrl(picks, places) {
       return shortName && dish.includes(shortName)
     })
     if (match && match.placeId) {
-      pick.mapsUrl = makeMapsUrl(match.placeId, match.name)
+      pick.mapsUrl = makeMapsUrl(match.placeId, match.name, match.lat, match.lng)
       console.log('[maps] matched by name:', match.name)
     } else {
       console.log('[maps] no match for dish:', dish.slice(0, 40))
@@ -616,7 +619,11 @@ function enrichPicksWithMapsUrl(picks, places) {
   })
 }
 
-function makeMapsUrl(placeId, name) {
+function makeMapsUrl(placeId, name, lat, lng) {
+  if (lat != null && lng != null) {
+    const label = name ? encodeURIComponent(name) : ''
+    return 'https://www.google.com/maps?q=' + lat + ',' + lng + (label ? '+(' + label + ')' : '')
+  }
   const base = 'https://www.google.com/maps/search/?api=1&query_place_id=' + placeId
   return name ? base + '&query=' + encodeURIComponent(name) : base
 }
@@ -680,6 +687,8 @@ async function fetchNearbyRestaurants(loc, scene) {
       return {
         placeId: p.id || '',
         name: (p.displayName && p.displayName.text) || '',
+        lat: p.location.latitude,
+        lng: p.location.longitude,
         primaryType: p.primaryType || (p.types && p.types[0]) || '',
         types: (p.types || []).slice(0, 4),
         rating: p.rating || null,
