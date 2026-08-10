@@ -20,19 +20,10 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 
 ### 适用场景
 
-- 忙碌的上班族，每天纠结"吃什么"
+- 选择困难症患者，每天纠结"吃什么"
 - 朋友聚餐，需要兼顾多人口味和忌口
 - 有过敏、忌口或特殊饮食需求的用户
 - 希望饮食更多样化、更均衡的人群
-
-### 明确不做（V1 范围）
-
-- 医疗诊断或疾病治疗食谱
-- 精确到克数的卡路里计算
-- 自动减重计划
-- 家庭健康管理平台
-
----
 
 ## 二、核心功能
 
@@ -392,18 +383,7 @@ MEAL1:eyJ2IjoxLCJleHBvcnRlZEF0IjoxNzIwMDAsInByb2ZpbGUiOnsiYmFzaWMiOns...
 
 ## 九、部署
 
-### 9.1 部署到 Vercel
-
-```bash
-cd meal
-git init && git add web/ && git commit -m "NextMeal: initial release"
-git remote add origin https://github.com/<your-org>/nextmeal.git
-git branch -M main && git push -u origin main
-```
-
-Vercel 后台：Import 该仓库 → **Root Directory 设为 `web`** → 添加环境变量 → Deploy。
-
-### 9.2 环境变量
+### 9.1 环境变量
 
 | 变量 | 是否必填 | 默认值 | 说明 |
 |------|----------|--------|------|
@@ -415,14 +395,14 @@ Vercel 后台：Import 该仓库 → **Root Directory 设为 `web`** → 添加�
 
 **注意：** 添加环境变量后需 Redeploy（取消勾选 "Use existing Build Cache"）。
 
-### 9.3 验证 Agent 是否接通
+### 9.2 验证 Agent 是否接通
 
 打开线上地址 → 走到"帮我决定" → F12 Network → 查看 `/api/agent` 响应：
 - `"source": "claude"` → 已接通
 - `"source": "mock"` → Claude 调用失败被兜底，去 Vercel Logs 排查
 - 5xx / `"source": "local-mock"` → 请求未到后端
 
-### 9.4 常见错误
+### 9.3 常见错误
 
 | 日志 | 原因 | 解决方案 |
 |------|------|----------|
@@ -434,61 +414,3 @@ Vercel 后台：Import 该仓库 → **Root Directory 设为 `web`** → 添加�
 
 ---
 
-## 十、本地开发
-
-```bash
-cd web
-npm install
-npm run dev              # http://localhost:5173，Agent 走本地 mock
-# 联调 Serverless：
-vercel dev               # 同时起前端 + /api，需要本地 .env.local
-```
-
-生产构建：`npm run build` → 输出至 `dist/`。
-
----
-
-## 十一、路线图
-
-### 已完成
-
-- [x] 三步建档流程（品牌 + 基础信息 + 口味偏好）
-- [x] 三档年龄模式（成长 / 成人 / 活力）
-- [x] 过敏原和忌口自定义添加
-- [x] 每日动态状态 + 个性化补充（自由文本）
-- [x] 今日营养建议卡（可展开原因）
-- [x] 拍照 + Claude Vision 识别（用户主动确认）
-- [x] 外卖店铺跟踪与推荐集成
-- [x] 三选一推荐 + 换一批（更健康/更合口味/直接换）
-- [x] 推荐详情 + 追问对话
-- [x] 饭后反馈（含自定义感受）
-- [x] 饮食日记（编辑/删除/周概览）
-- [x] 画像导出/导入（`MEAL1:` 编码文本）
-- [x] 聚餐 Agent（多人画像合并 → 三套方案）
-- [x] Google Places 附近餐厅集成
-- [x] iOS 极简风格 UI + 页面过渡动效 + 手风琴动画
-
-### 规划中
-
-- [ ] 菜品知识库接入（约束 Claude 在精选菜谱库内推荐）
-- [ ] 跨设备同步（将 `store.js` 的 localStorage 层替换为 Vercel KV 或 Supabase）
-- [ ] PWA 支持（离线可用 + service worker）
-- [ ] 多语言支持
-- [ ] 热量与宏量营养素估算
-- [ ] 周/月饮食计划生成
-
----
-
-## 术语速查
-
-- **画像：** 长期不变的用户信息（`meal_profile`）
-- **今日状态：** 当天动态采集的临时上下文（`meal_today_ctx`）
-- **年龄模式：** 由出生年份推导的推荐策略档位（growth / adult / senior）
-- **三选一：** 每次推荐固定返回的三张卡（balanced / crave / easy；聚餐为 all / fun / easy）
-- **refineHint：** 换一批时传给模型的方向信号（`healthier` / `tastier` / 自由文本 / null）
-- **MEAL1:：** 画像导出编码前缀
-- **Mock 兜底：** Claude 不可用时返回的确定性假数据，保证 UI 不白屏
-
----
-
-*如果你是接手这个项目的下一位工程师或 AI Agent：先看这份 README，再看 `api/agent.js`（后端逻辑全在这一个文件），最后看 `src/views/RecommendList.vue` 和 `src/views/Today.vue`（前端主线两页）。理解这三处即可开始改动。*
