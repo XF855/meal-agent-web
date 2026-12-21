@@ -44,7 +44,7 @@ const MOCK = {
   chat: { reply: '（Mock 回复）已按你的要求调整。接入真实 Key 后会得到具体分析。' }
 }
 
-// 各 action 的 JSON Schema：通过 OpenAI Structured Outputs 强制模型按 schema 输出
+// 各 action 的 JSON Schema：两个服务共享输出格式
 const SCHEMAS = {
   recognizeMeal: {
     name: 'submit_recognition',
@@ -196,9 +196,6 @@ async function callOpenAI(userJson, schemaKey, opts = {}) {
   const format = SCHEMAS[schemaKey]
   const content = [{ type: 'input_text', text: JSON.stringify(userJson) }]
   if (opts.imageDataUrl) {
-    if (!/^data:image\/(jpeg|png|webp|gif);base64,[a-z0-9+/]+=*$/i.test(opts.imageDataUrl)) {
-      throw new Error('invalid_image')
-    }
     content.push({ type: 'input_image', image_url: opts.imageDataUrl })
   }
 
@@ -229,6 +226,86 @@ async function callOpenAI(userJson, schemaKey, opts = {}) {
   return JSON.parse(output.text, (_, value) => value === null ? undefined : value)
 }
 
+// DeepSeek JSON 模式保证语法，按本项目使用的 schema 子集检查字段和类型。
+function matchesSchema(value, schema) {
+  const types = [schema.type].flat()
+  if (value == null) return types.includes('null')
+  if (Array.isArray(value)) {
+    return types.includes('array') && value.every(item => matchesSchema(item, schema.items))
+  }
+  if (!types.includes(typeof value)) return false
+  if (typeof value !== 'object') return !schema.enum || schema.enum.includes(value)
+  return Object.keys(value).every(key => Object.hasOwn(schema.properties, key)) &&
+    schema.required.every(key => matchesSchema(value[key], schema.properties[key]))
+}
+
+async function callDeepSeek(userJson, schemaKey, opts) {
+  const format = SCHEMAS[schemaKey]
+  const content = [{ type: 'text', text: JSON.stringify(userJson) }]
+  if (opts.imageDataUrl) {
+    content.push({ type: 'image_url', image_url: { url: opts.imageDataUrl } })
+  }
+  const response = await fetch('https://api.deepseek.com/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + process.env.DEEPSEEK_API_KEY
+    },
+    signal: AbortSignal.timeout(opts.timeoutMs),
+    body: JSON.stringify({
+      model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
+      thinking: { type: 'disabled' },
+      temperature: opts.temperature ?? 0,
+      max_tokens: Math.max(MAX_TOKENS[schemaKey], 1024),
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT + '\n' + format.description +
+          '。只输出符合以下 JSON Schema 的 JSON 对象，不适用的可空字段填 null。\n' +
+          JSON.stringify(format.schema) },
+        { role: 'user', content: opts.imageDataUrl ? content : content[0].text }
+      ]
+    })
+  })
+  if (!response.ok) throw new Error('deepseek_http_' + response.status)
+  const choice = (await response.json()).choices?.[0]
+  if (choice?.finish_reason !== 'stop') throw new Error('deepseek_incomplete')
+  let data
+  try {
+    data = JSON.parse(choice.message.content, (_, value) => value === null ? undefined : value)
+  } catch {
+    throw new Error('deepseek_invalid_json')
+  }
+  if (!matchesSchema(data, format.schema)) throw new Error('deepseek_invalid_schema')
+  return data
+}
+
+async function callAI(userJson, schemaKey, opts = {}) {
+  const provider = (process.env.AI_PROVIDER || 'deepseek').trim().toLowerCase()
+  if (!['deepseek', 'openai'].includes(provider)) throw new Error('invalid_ai_provider')
+  if (opts.imageDataUrl && !/^data:image\/(jpeg|png|webp|gif);base64,[a-z0-9+/]+=*$/i.test(opts.imageDataUrl)) {
+    throw new Error('invalid_image')
+  }
+  const providers = []
+  if (provider === 'deepseek' && process.env.DEEPSEEK_API_KEY) {
+    providers.push(['deepseek', callDeepSeek])
+  }
+  if (process.env.OPENAI_API_KEY) providers.push(['openai', callOpenAI])
+
+  for (const [source, call] of providers) {
+    try {
+      const data = await call(userJson, schemaKey, { ...opts, timeoutMs: 48000 / providers.length })
+      if (data.picks?.length === 0 || (schemaKey === 'recognizeMeal' && !data.items?.length) ||
+          (schemaKey === 'chat' && !data.reply && !data.cards?.length && !data.note)) {
+        throw new Error('empty_result')
+      }
+      return { source, data }
+    } catch (error) {
+      console.error('[%s] %s failed: %s', source, schemaKey, error.message)
+    }
+  }
+  return {}
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
@@ -244,7 +321,7 @@ export default async function handler(req, res) {
       const { imageDataUrl, ...ctx } = payload || {}
       if (!imageDataUrl) return res.status(200).json({ ok: true, source: 'mock', data: MOCK.recognizeMeal })
       try {
-        const data = await callOpenAI(
+        const { data, source } = await callAI(
           Object.assign({
             task: '识别照片中的菜品，只输出菜名和大致份量。不要输出可信度、不要输出提问。若不确定，宁可少列几项。',
             ...ctx
@@ -253,9 +330,9 @@ export default async function handler(req, res) {
           { imageDataUrl }
         )
         if (data && Array.isArray(data.items) && data.items.length) {
-          return res.status(200).json({ ok: true, source: 'openai', data })
+          return res.status(200).json({ ok: true, source, data })
         }
-      } catch (e) { console.error('recognizeMeal openai error:', e.message) }
+      } catch (e) { console.error('recognizeMeal AI error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.recognizeMeal })
     }
 
@@ -286,15 +363,15 @@ export default async function handler(req, res) {
         console.log('[recommend] skipping places (scene not restaurant/canteen or no location)')
       }
       try {
-        const data = await callOpenAI(enriched, 'recommend', { temperature: 0.5 })
+        const { data, source } = await callAI(enriched, 'recommend', { temperature: 0.5 })
         if (data && Array.isArray(data.picks)) {
           // 把每张推荐卡匹配到对应餐厅的 Google Maps 链接
           for (const pick of data.picks) {
-            // 优先用 OpenAI 直接返回的 placeId
+            // 优先用模型直接返回的 placeId
             if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
               const mp = placesForMatching.find(p => p.placeId === pick.placeId)
               pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null, mp ? mp.googleMapsUri : null)
-              console.log('[maps] OpenAI returned placeId:', pick.placeId)
+              console.log('[maps] model returned placeId:', pick.placeId)
               continue
             }
             // fallback: 文本匹配
@@ -343,26 +420,26 @@ export default async function handler(req, res) {
             mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng, p.googleMapsUri) : null
           })).filter(l => l.mapsUrl)
           return res.status(200).json({
-            ok: true, source: 'openai', data,
+            ok: true, source, data,
             meta: { nearbyPlacesCount: (enriched.nearbyPlaces || []).length, nearbyLinks }
           })
         }
-      } catch (e) { console.error('recommend openai error:', e.message) }
+      } catch (e) { console.error('recommend AI error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.recommend })
     }
 
     if (action === 'dailyNutrition') {
       try {
-        const data = await callOpenAI(
+        const { data, source } = await callAI(
           Object.assign({
             task: '基于用户画像和最近餐食，指出今天需要补充或减少哪几类营养/食物，2~4 条即可，每条给出份量和一句原因。避免使用医疗诊断口吻。'
           }, payload || {}),
           'dailyNutrition'
         )
         if (data && Array.isArray(data.items)) {
-          return res.status(200).json({ ok: true, source: 'openai', data })
+          return res.status(200).json({ ok: true, source, data })
         }
-      } catch (e) { console.error('dailyNutrition openai error:', e.message) }
+      } catch (e) { console.error('dailyNutrition AI error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.dailyNutrition })
     }
 
@@ -387,7 +464,7 @@ export default async function handler(req, res) {
               }))
             })
             try {
-              const data = await callOpenAI(enriched, 'party')
+              const { data, source } = await callAI(enriched, 'party')
               if (data && Array.isArray(data.picks)) {
                 for (const pick of data.picks) {
                   if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
@@ -416,36 +493,37 @@ export default async function handler(req, res) {
                   mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng, p.googleMapsUri) : null
                 })).filter(l => l.mapsUrl)
                 return res.status(200).json({
-                  ok: true, source: 'openai', data,
+                  ok: true, source, data,
                   meta: { nearbyPlacesCount: placesForMatching.length, nearbyLinks }
                 })
               }
-            } catch (e) { console.error('party openai error:', e.message) }
+              return res.status(200).json({ ok: true, source: 'mock', data: MOCK.party })
+            } catch (e) { console.error('party AI error:', e.message) }
           }
         } catch (e) { console.error('party places error:', e.message) }
       }
       // fallback: no location / not restaurant / places failed
       try {
-        const data = await callOpenAI(
+        const { data, source } = await callAI(
           Object.assign({
             task: '为多人聚餐生成三选一。先合并所有参与者画像：找出共同可吃的菜系；把任一人的过敏和忌口作为硬性排除；预算取多人平均。'
           }, payload || {}),
           'party'
         )
         if (data && Array.isArray(data.picks)) {
-          return res.status(200).json({ ok: true, source: 'openai', data })
+          return res.status(200).json({ ok: true, source, data })
         }
-      } catch (e) { console.error('party openai error:', e.message) }
+      } catch (e) { console.error('party AI error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.party })
     }
 
     if (action === 'chat') {
       try {
-        const data = await callOpenAI(payload || {}, 'chat')
+        const { data, source } = await callAI(payload || {}, 'chat')
         if (data && (data.reply || data.cards || data.note)) {
-          return res.status(200).json({ ok: true, source: 'openai', data })
+          return res.status(200).json({ ok: true, source, data })
         }
-      } catch (e) { console.error('chat openai error:', e.message) }
+      } catch (e) { console.error('chat AI error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.chat })
     }
 
@@ -455,7 +533,7 @@ export default async function handler(req, res) {
   }
 }
 
-// 精简 recommend payload：只保留 OpenAI 真正需要的字段，缩短 tokens 和响应时间
+// 精简 recommend payload：只保留模型真正需要的字段，缩短 tokens 和响应时间
 function slimRecommendPayload(p) {
   const out = {}
   if (p.profile) {
@@ -623,7 +701,7 @@ async function fetchNearbyRestaurants(loc, scene) {
     .slice(0, 8)
 }
 
-// primary type → 该店大概会有的菜品线索，帮 OpenAI 判断
+// primary type → 该店大概会有的菜品线索，帮模型判断
 function dishHintByType(type) {
   const t = (type || '').toLowerCase()
   const hints = {

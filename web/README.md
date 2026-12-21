@@ -49,7 +49,7 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 
 ### 2.3 智能饮食记录
 
-- **拍照识别：** 拍一张餐食照片 → OpenAI Vision 识别菜品与份量 → 用户确认或修改后保存，Agent 猜测绝不自动写入日记
+- **拍照识别：** 拍一张餐食照片 → 视觉模型 识别菜品与份量 → 用户确认或修改后保存，Agent 猜测绝不自动写入日记
 - **手动记录：** 快速文本输入
 - **外卖店铺记忆：** 可选填写店铺名，系统自动聚合常吃店铺，推荐时优先参考
 
@@ -116,16 +116,16 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 ┌─────────────────────────────────────────────────────────┐
 │  Serverless Function (Node.js, /api/agent.js)            │
 │  唯一后端入口，按 action 路由                             │
-│  持有 OPENAI_API_KEY（前端不可见）                     │
+│  持有服务端密钥（前端不可见）                     │
 │  任何失败自动降级 Mock，UI 永不断线                       │
 └──────────────────────┬──────────────────────────────────┘
-                       │  POST /v1/responses
+                       │  POST
                        ▼
 ┌─────────────────────────────────────────────────────────┐
-│  OpenAI Responses API                                     │
-│  默认模型: gpt-4.1-mini                                │
+│  DeepSeek Chat Completions / OpenAI Responses                                     │
+│  默认模型 deepseek-flash                                │
 │  Vision 模式: recognizeMeal 传 base64 图片                │
-│  通过 OpenAI Structured Outputs 强制结构化 JSON 输出             │
+│  共用 JSON Schema 定义输出格式             │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -148,19 +148,19 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 3. 搜索半径 3000m，涵盖 `restaurant` / `meal_takeaway` / `fast_food_restaurant` / `cafe` / `bakery`
 4. FieldMask 精准选择字段（成本优化）
 5. 客户端二次过滤：评分 ≥ 3.0、评价数 ≥ 3，按评分→距离排序取前 8
-6. 按菜系类型注入 `typicalDishes` 线索，帮 OpenAI 判断餐厅可能提供的菜品
-7. 注入 OpenAI 上下文，模型选择具体餐厅、引用评分和距离
+6. 按菜系类型注入 `typicalDishes` 线索，帮模型判断餐厅可能提供的菜品
+7. 注入模型上下文，模型选择具体餐厅、引用评分和距离
 8. 推荐卡附带 Google Maps 深度链接
 
 **优雅降级：** Places API 报错、Key 缺失、用户拒绝定位时，静默回退为不带附近餐厅的普通推荐，UI 永不白屏。
 
 ### 3.4 架构设计原则
 
-- **Key 只在服务端：** H5 前端源码人人可见，OpenAI Key 与 Google Places Key 必须放在 Serverless 环境变量
+- **Key 只在服务端：** H5 前端源码人人可见，DeepSeek、OpenAI 与 Google Places Key 必须放在 Serverless 环境变量
 - **无跨域问题：** 浏览器只请求同源 `/api/agent`，请求永不离开 Vercel 域
 - **Mock 兜底：** 网络抖动、额度耗尽、代理故障全部降级为确定性 Mock 数据
 - **Serverless 无状态：** 所有用户数据（画像、日记、今日状态）存储在浏览器 `localStorage`，服务端不存任何个人信息，评委各自独立
-- **结构化输出** 使用 OpenAI Structured Outputs 和严格 JSON Schema，直接解析模型返回的 JSON。
+- **结构化输出** DeepSeek 使用 JSON 模式和服务端字段校验，OpenAI 使用严格 JSON Schema。
 
 ---
 
@@ -168,7 +168,7 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 
 ### 4.1 设计思路
 
-**关键决策：推荐排序逻辑完全交给 OpenAI，前端只做数据组装。** 利用大模型对饮食文化的自然语言理解能力；代价是每次结果不完全可复现——在饮食推荐场景中可接受。
+**关键决策：推荐排序逻辑完全交给模型，前端只做数据组装。** 利用大模型对饮食文化的自然语言理解能力；代价是每次结果不完全可复现——在饮食推荐场景中可接受。
 
 ### 4.2 System Prompt 核心约束
 
@@ -179,7 +179,7 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 5. **店铺记忆：** 有 `recentStores` 时优先推荐常吃店铺的菜
 6. **附近餐厅：** 有 `nearbyPlaces` 时三张卡至少两张来自附近餐厅，格式"餐厅名 · 菜品"，reason 写评分和距离
 7. **方向响应：** `refineHint` 非空时显著向该方向靠拢
-8. **强制 JSON：** 通过 `Structured Outputs` 机制确保输出合法 JSON
+8. **强制 JSON：** 按服务商选择 JSON 模式或 Structured Outputs
 
 ### 4.3 输入上下文
 
@@ -237,7 +237,7 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 │  · 今日提醒（基于近期饮食模式）                     │
 └──────┬───────────────────────────────────────────┘
        │
-       ├── 拍照 → OpenAI Vision 识别
+       ├── 拍照 → 视觉模型 识别
        │    └── 确认页（核验/修改） → 日记 或 推荐
        │
        ├── 帮我决定
@@ -387,23 +387,31 @@ MEAL1:eyJ2IjoxLCJleHBvcnRlZEF0IjoxNzIwMDAsInByb2ZpbGUiOnsiYmFzaWMiOns...
 
 | 变量 | 是否必填 | 默认值 | 说明 |
 |------|----------|--------|------|
-| `OPENAI_API_KEY` | 必填 | — | OpenAI API 密钥；不填自动走 mock |
+| `AI_PROVIDER` | 可选 | `deepseek` | 设为 `openai` 时只使用 OpenAI |
+| `DEEPSEEK_API_KEY` | 使用 DeepSeek 时必填 | — | DeepSeek 官方密钥 |
+| `DEEPSEEK_MODEL` | 可选 | `deepseek-flash` | 默认关闭思考模式，拍照识别需要支持图片的模型 |
+| `OPENAI_API_KEY` | 可选 | — | OpenAI 主用或备用密钥 |
 | `OPENAI_MODEL` | 可选 | `gpt-4.1-mini` | 需支持图片、结构化输出及 temperature |
 | `GOOGLE_PLACES_API_KEY` | 可选 | — | 启用附近餐厅推荐 |
+
+默认优先使用 DeepSeek。配置了 OpenAI 密钥后，如果 DeepSeek 密钥缺失或调用失败，后端会把同一请求（可能包含饮食资料或照片）发给 OpenAI，可能产生额外费用。如需仅用 DeepSeek，请移除 OpenAI 密钥。所有服务不可用时返回模拟数据。
 
 **注意：** 添加环境变量后需 Redeploy（取消勾选 "Use existing Build Cache"）。
 
 ### 9.2 验证 Agent 是否接通
 
 打开线上地址 → 走到"帮我决定" → F12 Network → 查看 `/api/agent` 响应：
-- `"source": "openai"` → 已接通
-- `"source": "mock"` → OpenAI 调用失败被兜底，去 Vercel Logs 排查
+- `"source": "deepseek"` → DeepSeek 返回结果
+- `"source": "openai"` → OpenAI 返回结果
+- `"source": "mock"` → 未获得可用模型结果，去 Vercel Logs 排查
 - 5xx / `"source": "local-mock"` → 请求未到后端
 
 ### 9.3 常见错误
 
 | 日志 | 原因 | 解决方案 |
 |------|------|----------|
+| `deepseek_http_401` | 密钥无效 | 检查 `DEEPSEEK_API_KEY` |
+| `deepseek_invalid_schema` | 返回字段不符合约定 | 检查模型与输出格式 |
 | `openai_http_401` | 密钥无效 | 检查 `OPENAI_API_KEY` |
 | `openai_http_400` | 请求参数或模型能力不兼容 | 更换 `OPENAI_MODEL` |
 | `openai_http_429` | 限流/额度耗尽 | 等待或切换模型 |

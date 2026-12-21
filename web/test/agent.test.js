@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import handler from '../api/agent.js'
 
@@ -29,7 +29,13 @@ const examples = {
   chat: { reply: '你好', cards: null, note: null }
 }
 
-process.env.OPENAI_API_KEY = 'test-only'
+beforeEach(() => {
+  delete process.env.AI_PROVIDER
+  delete process.env.DEEPSEEK_API_KEY
+  delete process.env.DEEPSEEK_MODEL
+  process.env.OPENAI_API_KEY = 'test-only'
+})
+
 for (const [action, data] of Object.entries(examples)) {
   test(action, async t => {
     const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
@@ -60,5 +66,67 @@ test('fallback on HTTP failure, incomplete output or missing key', async t => {
   assert.equal((await request('chat')).source, 'mock')
   delete process.env.OPENAI_API_KEY
   assert.equal((await request('chat')).source, 'mock')
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+function deepSeekResponse(data) {
+  return Response.json({ choices: [
+    { finish_reason: 'stop', message: { content: JSON.stringify(data) } }
+  ] })
+}
+
+const picks = ['balanced', 'crave', 'easy'].map(key => ({
+  key, title: '午餐', dish: '面条', reason: '快捷', budget: '15元', time: '10分钟'
+}))
+const deepSeekExamples = {
+  ...examples,
+  recommend: { picks },
+  party: { picks: picks.map((pick, i) => ({
+    key: ['all', 'fun', 'easy'][i], title: pick.title, dish: pick.dish,
+    reason: pick.reason, budget: pick.budget
+  })) }
+}
+
+for (const [action, data] of Object.entries(deepSeekExamples)) {
+  test('DeepSeek Flash ' + action, async t => {
+    process.env.DEEPSEEK_API_KEY = 'test-deepseek'
+    const fetch = t.mock.method(globalThis, 'fetch', async () => deepSeekResponse(data))
+    const result = await request(action, action === 'recognizeMeal' ? { imageDataUrl } : {})
+    assert.equal(result.source, 'deepseek')
+    const [url, options] = fetch.mock.calls[0].arguments
+    assert.equal(url, 'https://api.deepseek.com/chat/completions')
+    assert.equal(options.headers.Authorization, 'Bearer test-deepseek')
+    const body = JSON.parse(options.body)
+    assert.equal(body.model, 'deepseek-flash')
+    assert.equal(body.thinking.type, 'disabled')
+    assert.equal(body.response_format.type, 'json_object')
+    if (action === 'recognizeMeal') {
+      assert.equal(body.messages[1].content[1].image_url.url, imageDataUrl)
+    }
+  })
+}
+
+test('invalid DeepSeek output falls back to OpenAI, explicit OpenAI skips DeepSeek', async t => {
+  process.env.DEEPSEEK_API_KEY = 'test-deepseek'
+  process.env.OPENAI_API_KEY = 'test-openai'
+  const fetch = t.mock.method(globalThis, 'fetch', async url =>
+    url.includes('deepseek') ? deepSeekResponse({ reply: 42 }) : Response.json({
+      status: 'completed',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: '{"reply":"ok"}' }] }]
+    }))
+  assert.equal((await request('chat')).source, 'openai')
+  assert.equal(fetch.mock.callCount(), 2)
+  assert.equal(fetch.mock.calls[1].arguments[1].headers.Authorization, 'Bearer test-openai')
+  process.env.AI_PROVIDER = 'openai'
+  assert.equal((await request('chat')).source, 'openai')
+  assert.equal(fetch.mock.callCount(), 3)
+})
+
+test('both providers unavailable', async t => {
+  process.env.AI_PROVIDER = 'deepseek'
+  process.env.DEEPSEEK_API_KEY = 'test-deepseek'
+  process.env.OPENAI_API_KEY = 'test-openai'
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 429 }))
+  assert.equal((await request('party')).source, 'mock')
   assert.equal(fetch.mock.callCount(), 2)
 })
