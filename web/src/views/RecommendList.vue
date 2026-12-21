@@ -6,6 +6,10 @@
     </p>
 
     <p v-if="!loading && message" class="subtitle">{{ message }}</p>
+    <div class="row" v-if="!loading && clarify==='location'">
+      <button class="tag" @click="load('使用当前位置')">使用当前位置</button>
+      <button class="tag" @click="load('只推荐菜品')">只推荐菜品</button>
+    </div>
     <div v-for="(p, idx) in loading ? [] : picks" :key="p.dish" class="card pick-card" @click="goDetail(idx)">
       <div class="pick-title">{{ p.title }}</div>
       <div class="pick-dish">{{ p.dish }}</div>
@@ -20,10 +24,13 @@
 
     <div v-if="!loading" class="card refine">
       <button v-if="!picks.length" class="btn-ghost slim" @click="$router.push('/today')">返回今日，修改条件</button>
+      <div class="q-title" v-if="clarify==='budget'">在下方输入新的预算</div>
+      <div v-else-if="!clarify">
       <div class="q-title">换一批？告诉 Agent 想要什么方向</div>
       <button class="btn-ghost slim" @click="load('healthier')">🥗 想更健康的</button>
       <button class="btn-ghost slim" @click="load('tastier')">😋 更符合口味的</button>
       <button class="btn-ghost slim" @click="load(null)">↻ 直接换一批</button>
+      </div>
       <div class="refine-input-row">
         <input
           v-model="refineText"
@@ -42,6 +49,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import {situation,patterns,contextualMemory,usualBudget} from '../services/patterns.js'
 import * as agent from '../services/agent.js'
 import {
   getProfile, preferences, memorySettings, setPreference, getTodayContext, getDiary, setPending,
@@ -55,6 +63,7 @@ const loading = ref(false)
 const nearbyUsed = ref(0)
 const refineText = ref('')
 
+const clarify = ref('')
 const message = ref('')
 let session = {pool:[],turns:[]}
 async function load(hint) {
@@ -67,7 +76,11 @@ async function load(hint) {
   if (remember) setPreference(remember[2],remember[1]==='多推荐'?3:-3)
   const diary = getDiary()
   const settings = memorySettings()
-  const memory = preferences(diary,settings)
+  if(session.photo?.kind==='fridge') todayContext.scene='在家做'
+  if(hint==='使用当前位置'||session.turns.includes('使用当前位置'))todayContext.scene='餐厅'
+  session.situation=situation(todayContext)
+  if(!todayContext.budget)todayContext.usualBudget=usualBudget(diary,settings,session.situation)
+  const memory = contextualMemory(preferences(diary,settings),patterns(diary,settings),session.situation)
   const payload = {
     profile,todayContext,refineHint,turns:session.turns,photo:session.photo,
     memory:memory.slice(0,8),
@@ -78,7 +91,7 @@ async function load(hint) {
   const local = agent.refine(session.pool,{...payload,memory},picks.value)
   let r = local
   if (!r) {
-    if (!session.photo && todayContext.scene === '餐厅') payload.location = getSavedLocation() || await requestGeolocation()
+    if (!session.photo && todayContext.scene === '餐厅' && ![...session.turns,hint].includes('只推荐菜品')) payload.location = getSavedLocation() || await requestGeolocation()
     r = await agent.recommend(payload)
     nearbyUsed.value = r.meta?.nearbyPlacesCount || 0
     session.pool = r.data.picks || []
@@ -87,6 +100,7 @@ async function load(hint) {
   }
   if (hint && !['tastier','healthier'].includes(hint)) session.turns.push(hint)
   picks.value = r.data.picks || []
+  clarify.value = session.clarify = r.data.clarify || ''
   message.value = r.data.notice || ''
   if (local && picks.value.length && session.info) message.value = session.info
   if (local && picks.value.length && hint) {
@@ -123,6 +137,7 @@ onMounted(() => {
   const last = getLastReco()
   if (last?.picks) {
     session = last
+    clarify.value = last.clarify || ''
     message.value = last.message || ''
     picks.value = last.picks
     nearbyUsed.value = last.nearbyUsed || 0

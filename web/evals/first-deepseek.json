@@ -1,0 +1,130 @@
+{
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "date": "2026-12-21T09:27:41.738Z",
+  "attempts": 4,
+  "summary": {
+    "tasks": 3,
+    "passed": 0,
+    "calls": 4,
+    "reportedTokens": 4222,
+    "preferenceReciprocalRankDelta": null,
+    "constraintMatches": 0,
+    "returned": 0
+  },
+  "rows": [
+    {
+      "kind": "agent_sample",
+      "action": "recommend",
+      "source": "deepseek",
+      "calls": 1,
+      "places": 0,
+      "elapsedMs": 2652,
+      "tokens": 1176,
+      "selected": [],
+      "executed": [],
+      "verified": [
+        [
+          3,
+          0
+        ]
+      ],
+      "outcome": "empty",
+      "id": "baseline",
+      "valid": 0,
+      "returned": 0,
+      "rank": null,
+      "toolExact": null,
+      "success": false,
+      "dishes": [],
+      "usage": [
+        {
+          "input": 649,
+          "output": 527,
+          "cached": 0,
+          "total": 1176
+        }
+      ]
+    },
+    {
+      "kind": "agent_sample",
+      "action": "recommend",
+      "source": "deepseek",
+      "calls": 1,
+      "places": 0,
+      "elapsedMs": 2843,
+      "tokens": 1203,
+      "selected": [],
+      "executed": [
+        "memory"
+      ],
+      "verified": [
+        [
+          3,
+          0
+        ]
+      ],
+      "outcome": "empty",
+      "id": "context",
+      "valid": 0,
+      "returned": 0,
+      "rank": null,
+      "toolExact": null,
+      "success": false,
+      "dishes": [],
+      "usage": [
+        {
+          "input": 677,
+          "output": 526,
+          "cached": 512,
+          "total": 1203
+        }
+      ]
+    },
+    {
+      "kind": "agent_sample",
+      "action": "recommend",
+      "source": "deepseek",
+      "calls": 2,
+      "places": 0,
+      "elapsedMs": 3187,
+      "tokens": 1843,
+      "selected": [
+        "memory",
+        "nutrition"
+      ],
+      "executed": [
+        "memory",
+        "nutrition"
+      ],
+      "verified": [
+        [
+          3,
+          0
+        ]
+      ],
+      "outcome": "empty",
+      "id": "planner",
+      "valid": 0,
+      "returned": 0,
+      "rank": null,
+      "toolExact": true,
+      "success": false,
+      "dishes": [],
+      "usage": [
+        {
+          "input": 532,
+          "output": 64,
+          "cached": 0,
+          "total": 596
+        },
+        {
+          "input": 746,
+          "output": 501,
+          "cached": 384,
+          "total": 1247
+        }
+      ]
+    }
+  ]
+}

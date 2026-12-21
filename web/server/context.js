@@ -28,6 +28,7 @@ export function slimRecommendPayload(p) {
       scene: t.scene,
       crave: t.crave,
       personalNote: t.personalNote,
+      usualBudget: t.budget ? undefined : t.usualBudget,
       budget: t.budget
     }
   }

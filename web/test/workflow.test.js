@@ -87,7 +87,7 @@ test('planner uses authorized tools once, excludes coordinates and skips unreque
 })
 test('invalid plan cannot invoke external tool without location', async (t) => {
   const calls = transport(t, [{ tools: ['danger'] }, { picks: [pick('牛肉面')] }])
-  await request({ ...complex, location: null })
+  await request({ ...complex, todayContext: { ...home, personalNote: '结合最近三餐' }, location: null })
   assert.equal(calls.length, 2)
   assert.ok(input(calls[1]).recentDiary)
 })
@@ -129,7 +129,11 @@ test('a rejected option can be repaired', async (t) => {
 test('one-call limit, skip optional planning', async (t) => {
   process.env.MAX_LLM_CALLS_PER_TASK = '1'
   const calls = transport(t, [{ picks: [pick('豆腐')] }])
-  const r = await request({ ...complex, location: null })
+  const r = await request({
+    ...complex,
+    todayContext: { ...home, personalNote: '结合最近三餐' },
+    location: null
+  })
   assert.equal(calls.length, 1)
   assert.equal(r.source, 'openai')
   assert.ok(input(calls[0]).recentDiary)

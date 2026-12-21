@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test",
-    "eval": "node --test test/workflow.test.js test/constraints.test.js"
+    "eval": "node --test test/workflow.test.js test/constraints.test.js test/agent-loop.test.js",
+    "eval:live": "node evals/live.js"
   },
   "dependencies": {
     "vue": "^3.4.0",

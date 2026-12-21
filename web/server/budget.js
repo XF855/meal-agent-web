@@ -9,6 +9,7 @@ function limit(name, fallback) {
 export function createRun(action, client, complex) {
   const start = Date.now()
   const events = []
+  const usage = []
   const cap = Math.min(complex ? 3 : 2, limit('MAX_LLM_CALLS_PER_TASK', 2))
   let calls = 0,
     output = 0,
@@ -33,7 +34,12 @@ export function createRun(action, client, complex) {
   }
   return {
     get canPlan() {
-      return cap > 1 && available() > 1 && limit('TASK_OUTPUT_LIMIT', 3200) >= 1620
+      return (
+        cap - calls > 1 &&
+        available() > 1 &&
+        limit('TASK_OUTPUT_LIMIT', 3200) - output >= 1820 &&
+        this.remaining() > 10000
+      )
     },
     get canRecommend() {
       return cap > 0 && available() > 0 && limit('TASK_OUTPUT_LIMIT', 3200) >= 900
@@ -60,6 +66,23 @@ export function createRun(action, client, complex) {
     },
     usage(u) {
       used += u?.total_tokens || 0
+      usage.push({
+        input: u?.prompt_tokens ?? u?.input_tokens ?? null,
+        output: u?.completion_tokens ?? u?.output_tokens ?? null,
+        cached: u?.prompt_cache_hit_tokens ?? u?.input_tokens_details?.cached_tokens ?? null,
+        total: u?.total_tokens ?? null
+      })
+    },
+    snapshot() {
+      return {
+        action,
+        events: [...events],
+        calls,
+        places,
+        used,
+        usage: [...usage],
+        elapsedMs: Date.now() - start
+      }
     },
     finish() {
       const issues = events.filter(([event]) => ['skip', 'failed', 'filtered'].includes(event))

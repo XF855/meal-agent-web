@@ -133,7 +133,8 @@ function guessMeal() {
 function onPick() {
   appendDiary({
     items: [{ name: pick.value.dish, portion: '一份', method: '推荐执行' }],
-    pick: pick.value, meal: guessMeal(),
+    pick: pick.value, meal: getLastReco()?.situation?.meal || guessMeal(),
+    situation: getLastReco()?.situation,
     confirmed: false, awaitingFeedback: true
   })
   router.replace('/recommend/feedback')

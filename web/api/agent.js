@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { sample } from '../server/metrics.js'
 import { createRun } from '../server/budget.js'
 import { execute, isComplex } from '../server/workflow.js'
 
@@ -28,10 +29,15 @@ export default async function handler(req, res) {
       const run = createRun(action, client, isComplex(action, payload))
       inflight.set(
         key,
-        execute(action, payload, run).finally(() => {
-          inflight.delete(key)
-          run.finish()
-        })
+        execute(action, payload, run)
+          .then((result) => {
+            if (process.env.AGENT_SAMPLE === '1') console.info(JSON.stringify(sample(run.snapshot(), result)))
+            return result
+          })
+          .finally(() => {
+            inflight.delete(key)
+            run.finish()
+          })
       )
     }
     return res.status(200).json(await inflight.get(key))

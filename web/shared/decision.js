@@ -79,37 +79,34 @@ export function safeText(text, rules) {
 // Only ignore explicit exclusion phrases in explanatory prose. Never strip
 // ingredients from dish names, instructions, swaps or allergen declarations.
 function explanation(text, rules) {
-  let value = text || ''
-  for (const word of rules.avoid) {
-    for (const prefix of ['避开了', '避开', '不含', '排除了', '没有使用']) {
-      value = value.replaceAll(prefix + word, '')
+  const terms = new Set(rules.avoid)
+  return (text || '').replace(
+    /(?:避开了?|不含有?|排除了?|没有使用|未使用)([^，。；！？,;\s]+)/g,
+    (full, list) => {
+      // Only complete enumerations of excluded ingredients are negations.
+      // Uncertainty, conflicting text and unrecognized qualifiers still fail closed.
+      return list.split(/和|及|与|、|或/).every((term) => terms.has(term)) ? '' : full
     }
+  )
+}
+
+export function rejection(pick, rules) {
+  if (!pick?.dish) return 'missing_dish'
+  for (const field of ['dish', 'title', 'howto', 'notes']) {
+    if (!safeText(pick[field] || '', rules)) return field
   }
-  return value
+  if (!safeText((pick.allergens || []).join(' '), rules)) return 'allergens'
+  if (!safeText(explanation(pick.reason, rules), rules)) return 'reason'
+  if (!rules.min && rules.max === Infinity) return null
+  const costs = numbers(pick.budget)
+  if (!costs.length) return 'price_unknown'
+  if (Number.isFinite(rules.max) && /起|以上|≥/.test(pick.budget)) return 'price_open'
+  if (Math.min(...costs) < rules.min || Math.max(...costs) > rules.max) return 'price_range'
+  return null
 }
 
 export function allowed(pick, rules) {
-  if (
-    !pick?.dish ||
-    !safeText(
-      [
-        pick.dish,
-        pick.title,
-        pick.howto,
-        pick.notes,
-        explanation(pick.reason, rules),
-        ...(pick.allergens || [])
-      ].join(' '),
-      rules
-    )
-  )
-    return false
-  const costs = numbers(pick.budget)
-  if (Number.isFinite(rules.max) && /起|以上|≥/.test(pick.budget)) return false
-  return (
-    (rules.min === 0 && rules.max === Infinity) ||
-    (costs.length > 0 && Math.min(...costs) >= rules.min && Math.max(...costs) <= rules.max)
-  )
+  return !rejection(pick, rules)
 }
 
 const cuisine = {
@@ -147,12 +144,16 @@ export function rank(picks, p) {
   return [...picks].sort((a, b) => score(b) - score(a))
 }
 
-export function select(picks, p) {
+export function select(picks, p, onReject) {
   const rules = constraints(p)
   const seen = new Set()
   const valid = []
   for (const x of picks) {
-    if (!allowed(x, rules) || seen.has(x.dish)) continue
+    const code = rejection(x, rules) || (seen.has(x.dish) ? 'duplicate' : null)
+    if (code) {
+      onReject?.(code)
+      continue
+    }
     seen.add(x.dish)
     const pick = { ...x }
     if (pick.swaps) pick.swaps = pick.swaps.filter((s) => safeText(s, rules))
