@@ -86,7 +86,10 @@
       {{ running ? '正在生成…' : '生成聚餐方案' }}
     </button>
 
-    <p class="subtitle" v-if="message">{{ message }}</p>
+    <p ref="status" role="status" class="subtitle" v-if="message">{{ message }}</p>
+    <button v-if="retryHint" class="tag" @click="generate(retryHint, true)">
+      {{ retryHint === 'tastier' ? '按口味换一批' : '按健康偏好换一批' }}
+    </button>
     <p class="places-note" v-if="nearbyUsed > 0">· 结合了附近 {{ nearbyUsed }} 家好评餐厅</p>
 
     <div v-for="(p, idx) in picks" :key="p.key" class="card pick-card">
@@ -120,6 +123,7 @@
 </template>
 
 <script setup>
+import { useRefinement } from '../services/refinement.js'
 import { reactive, ref, onMounted } from 'vue'
 import { getProfile, decodeProfileText, getSavedLocation, requestGeolocation } from '../services/store.js'
 import { party as callParty, refine } from '../services/agent.js'
@@ -134,6 +138,7 @@ const members = ref([])
 const party = reactive({ scene: '餐厅', budget: '40~80 元' })
 const picks = ref([])
 const message = ref('')
+const { status, retryHint, feedback } = useRefinement()
 let turns = []
 const running = ref(false)
 const nearbyUsed = ref(0)
@@ -148,6 +153,7 @@ onMounted(() => {
   const my = getProfile() || {}
   meProfile = {
     name: '我', isMe: true,
+    favorites: my.prefer?.favorites, dislikes: my.prefer?.dislikes,
     cuisines: (my.prefer && my.prefer.cuisines) || [],
     spicy: (my.prefer && my.prefer.spicy) != null ? my.prefer.spicy : null,
     diet: my.basic?.diet,
@@ -209,8 +215,9 @@ function importFor(m) {
   alert('已导入。核对信息后再生成方案。')
 }
 
-async function generate(refineHint) {
+async function generate(refineHint, fresh = false) {
   if (running.value) return
+  retryHint.value = ''
   if (refineHint === undefined) turns = []
   message.value = ''
   running.value = true
@@ -228,7 +235,7 @@ async function generate(refineHint) {
     refineHint,
     previousPicks: previous.map(({dish,key})=>({dish,key}))
   }
-  const local = refineHint && refine(previous,payload,previous)
+  const local = !fresh && refineHint && refine(previous,payload,previous)
   if (!local && party.scene === '餐厅') payload.location = getSavedLocation() || await requestGeolocation()
   const r = local || await callParty(payload)
   running.value = false
@@ -236,7 +243,8 @@ async function generate(refineHint) {
     message.value = r.data.notice || ''
     if (refineHint && !['healthier','tastier'].includes(refineHint)) turns.push(refineHint)
     picks.value = r.data.picks || []
-    nearbyUsed.value = (r.meta && r.meta.nearbyPlacesCount) || 0
+    message.value = feedback(payload, picks.value, local) + message.value
+    if (!local) nearbyUsed.value = r.meta?.nearbyPlacesCount || 0
   } else {
     alert('生成失败，请稍后再试')
   }

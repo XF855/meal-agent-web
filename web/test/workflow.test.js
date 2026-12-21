@@ -273,3 +273,16 @@ test('failure logs show provider status without personal data or secrets', async
   assert.doesNotMatch(msg, /花生|fake-private-key|sensitive/)
   assert.doesNotMatch(JSON.stringify(r), /deepseek_http/)
 })
+
+test('taste refinement uses food preferences without relaxing restrictions', () => {
+  const pool = [{ ...pick('鸡肉饭'), key: 'crave' }, pick('清蒸鱼'), pick('番茄面'), pick('花生面')]
+  const prefer = { favorites: '花生、番茄', dislikes: '牛肉，鸡肉' }
+  const personal = { profile: { ...profile, prefer } }
+  const party = { members: [prefer, profile.basic] }
+  for (const payload of [personal, party]) {
+    const previous = select(pool, payload)
+    assert.equal(previous[0].dish, '鸡肉饭')
+    const result = refine(pool, { ...payload, refineHint: 'tastier' }, previous)
+    assert.deepEqual(result.data.picks.map((x) => x.dish), ['番茄面', '清蒸鱼', '鸡肉饭'])
+  }
+})

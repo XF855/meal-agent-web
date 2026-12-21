@@ -140,25 +140,37 @@ function affinity(dish, m) {
   const spicy = /辣|剁椒|红油/.test(dish)
   return (hits ? 3 : 0) + (spicy ? (Number(m.spicy) > 0 ? 1 : -4) : 0)
 }
+function foodPreference(dish, prefer) {
+  const matches = (text) =>
+    typeof text === 'string' && text.split(/[、，,。；;\s]+/).some((word) => word && dish.includes(word))
+  return (matches(prefer.favorites) ? 5 : 0) - (matches(prefer.dislikes) ? 6 : 0)
+}
+
 export function rank(picks, p) {
   const members = p.members || []
   const hint = p.refineHint || ''
+  const tastier = /口味|tastier/.test(hint)
   function score(x) {
     if (/便宜|省钱|低价/.test(hint)) return -upperPrice(x.budget)
     const healthy = /青菜|蔬|西兰花|沙拉|清蒸|杂粮/.test(x.dish) || x.key === 'balanced'
     const healthBonus = (/健康|healthier/.test(hint) ? 10 : 0) * Number(healthy)
     const group = members.map((m) => affinity(x.dish, m))
     // Maximize the worst member's utility, with mean utility as tie breaker.
-    if (group.length)
-      return Math.min(...group) * 10 + healthBonus / 10 + group.reduce((a, b) => a + b, 0) / group.length
+    if (group.length) {
+      const mean = group.reduce((a, b) => a + b, 0) / group.length
+      const preference = tastier ? members.reduce((s, m) => s + foodPreference(x.dish, m), 0) / group.length : 0
+      return Math.min(...group) * 20 + healthBonus / 10 + mean + preference
+    }
     const memory = (p.memory || []).reduce((s, m) => s + (x.dish.includes(m.name) ? m.weight : 0), 0)
     const wanted = [p.todayContext?.crave, p.todayContext?.personalNote, ...(p.turns || []), hint]
       .filter(Boolean)
       .flatMap((t) => [...t.matchAll(/(?:想吃|来点|喜欢)([^，。\s]{1,10})/g)].map((m) => m[1]))
     const match = wanted.some((w) => x.dish.includes(w)) ? 5 : 0
-    const taste = match + affinity(x.dish, p.profile?.prefer || {}) + memory + Number(x.key === 'crave')
+    const prefer = p.profile?.prefer || {}
+    const taste = match + affinity(x.dish, prefer) + memory
+    const bonus = Number(x.key === 'crave') + (tastier ? foodPreference(x.dish, prefer) : 0)
     const recent = p.recentDiary?.some((d) => d.items?.some((i) => i.name === x.dish))
-    return healthBonus + (/口味|tastier/.test(hint) ? 4 : 1) * taste - (recent ? 2 : 0)
+    return healthBonus + taste + bonus - (recent ? 2 : 0)
   }
   return [...picks].sort((a, b) => score(b) - score(a))
 }

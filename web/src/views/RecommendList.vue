@@ -5,7 +5,10 @@
       · 结合了附近 {{ nearbyUsed }} 家好评餐厅
     </p>
 
-    <p v-if="!loading && message" class="subtitle">{{ message }}</p>
+    <p ref="status" role="status" v-if="!loading && message" class="subtitle">{{ message }}</p>
+    <button v-if="retryHint" class="tag" @click="load(retryHint, true)">
+      {{ retryHint === 'tastier' ? '按口味换一批' : '按健康偏好换一批' }}
+    </button>
     <div class="row" v-if="!loading && clarify==='location'">
       <button class="tag" @click="load('使用当前位置')">使用当前位置</button>
       <button class="tag" @click="load('只推荐菜品')">只推荐菜品</button>
@@ -47,6 +50,7 @@
 </template>
 
 <script setup>
+import { useRefinement } from '../services/refinement.js'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {situation,patterns,contextualMemory,usualBudget} from '../services/patterns.js'
@@ -65,9 +69,11 @@ const refineText = ref('')
 
 const clarify = ref('')
 const message = ref('')
+const { status, retryHint, feedback } = useRefinement()
 let session = {pool:[],turns:[]}
-async function load(hint) {
+async function load(hint, fresh = false) {
   if (loading.value) return
+  retryHint.value = ''
   loading.value = true
   const profile = getProfile()
   const todayContext = getTodayContext() || {}
@@ -88,7 +94,7 @@ async function load(hint) {
     ageMode:deriveAgeMode(profile),recentStores:getDeliveryStores(3),
     previousPicks:picks.value.map(({dish,key})=>({dish,key}))
   }
-  const local = agent.refine(session.pool,{...payload,memory},picks.value)
+  const local = !fresh && agent.refine(session.pool,{...payload,memory},picks.value)
   let r = local
   if (!r) {
     if (!session.photo && todayContext.scene === '餐厅' && ![...session.turns,hint].includes('只推荐菜品')) payload.location = getSavedLocation() || await requestGeolocation()
@@ -103,10 +109,7 @@ async function load(hint) {
   clarify.value = session.clarify = r.data.clarify || ''
   message.value = r.data.notice || ''
   if (local && picks.value.length && session.info) message.value = session.info
-  if (local && picks.value.length && hint) {
-    const direction = {healthier:'优先展示清淡、蔬菜类搭配。',tastier:'已按口味偏好重新排序。'}[hint]
-    if (direction) message.value = direction + message.value
-  }
+  message.value = feedback(payload, picks.value, local) + message.value
   if (remember) message.value = '已更新口味记忆。' + message.value
   loading.value = false
   setLastReco({...session,version:2,picks:picks.value,nearbyUsed:nearbyUsed.value,message:message.value,at:Date.now()})
