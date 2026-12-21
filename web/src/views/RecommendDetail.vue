@@ -4,6 +4,7 @@
       <div class="pick-title">{{ pick.title }}</div>
       <div class="pick-dish">{{ pick.dish }}</div>
       <p class="pick-reason">{{ pick.reason }}</p>
+      <p v-if="warning" class="subtitle">{{ warning }}</p>
       <a v-if="pick.mapsUrl" :href="pick.mapsUrl" target="_blank" class="maps-link">Google Maps 查看 →</a>
 
       <div class="section-label">预计</div>
@@ -62,23 +63,36 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import * as agent from '../services/agent.js'
-import { getPending, getProfile, getTodayContext, appendDiary } from '../services/store.js'
+import { getPending, getLastReco, getProfile, getTodayContext, appendDiary } from '../services/store.js'
 
 const router = useRouter()
 const pick = ref({ allergens: [], swaps: [] })
 const replyData = ref(null)
+const warning = getLastReco()?.message
 const loadingReply = ref(false)
 const loadingDots = ref('思考中')
 let dotsTimer = null
+const followUps = []
+onUnmounted(()=>clearInterval(dotsTimer))
 
 onMounted(() => {
   pick.value = getPending('pick') || { allergens: [], swaps: [] }
 })
 
 async function quickAsk(q) {
+  if (loadingReply.value) return
+  const last = getLastReco()
+  if (q.includes('便宜') && last) {
+    const price = x => Number(x.budget?.match(/\d+(?:\.\d+)?/g)?.at(-1))
+    const cheaper = last.picks.filter(x=>price(x)<price(pick.value))
+    if (cheaper.length) {
+      replyData.value = {cards:cheaper}
+      return
+    }
+  }
   loadingReply.value = true
   replyData.value = null
   loadingDots.value = '思考中'
@@ -86,10 +100,12 @@ async function quickAsk(q) {
   dotsTimer = setInterval(() => { n = (n + 1) % 4; loadingDots.value = '思考中' + '.'.repeat(n) }, 400)
   const r = await agent.chat({
     userText: q,
+    turns:[...(last?.turns || []),...followUps],
     profile: getProfile(),
     todayContext: getTodayContext(),
     history: [{ role: 'agent', text: pick.value.dish }]
   })
+  followUps.push(q)
   clearInterval(dotsTimer)
   loadingReply.value = false
   const d = r && r.data

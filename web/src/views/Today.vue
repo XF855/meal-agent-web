@@ -123,6 +123,24 @@
           <div class="ico">📔</div>手动添加饮食日记
         </div>
       </div>
+      <div class="row photo-actions">
+        <label class="tag" v-for="kind in ['menu','fridge']" :key="kind">
+          {{ kind === 'menu' ? '拍菜单，帮我选' : '看冰箱，做一餐' }}
+          <input type="file" hidden accept="image/*" :disabled="capturing" @change="scan($event,kind)" />
+        </label>
+      </div>
+      <div v-if="draft" class="card">
+        <div class="q-title">{{ draft.kind === 'menu' ? '核对菜名和价格' : '核对可用食材' }}</div>
+        <p class="subtitle">{{ draft.message }}</p>
+        <div class="ingredient" v-for="(it,i) in draft.items" :key="i">
+          <input class="input" v-model.trim="it.name" :placeholder="draft.kind==='menu'?'菜名':'食材'" maxlength="60"/>
+          <input v-if="draft.kind==='menu'" class="input" v-model.trim="it.portion" placeholder="价格（元）" maxlength="18"/>
+          <button class="tag" @click="draft.items.splice(i,1)">移除</button>
+        </div>
+        <button class="btn-ghost slim" @click="draft.items.push({name:'',portion:''})">＋ 加一项</button>
+        <button class="btn-primary" @click="confirmPhoto">确认，帮我选</button>
+        <button class="btn-ghost slim" @click="draft=null">取消</button>
+      </div>
       <!-- 手动记录弹层 -->
       <div v-if="showManualEntry" class="mask" @click.self="showManualEntry = false">
         <div class="sheet">
@@ -151,10 +169,11 @@ import { reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   getProfile, getDiary, getTodayContext, setTodayContext,
-  deriveAgeMode, setPending, getDeliveryStores,
+  deriveAgeMode, setPending,
   getSavedLocation, requestGeolocation, appendDiary,
   getCachedNutrition, setCachedNutrition
 } from '../services/store.js'
+import { nutrition as summarize } from '../../shared/decision.js'
 import { recognizeMeal, dailyNutrition } from '../services/agent.js'
 
 const router = useRouter()
@@ -171,6 +190,29 @@ const nextMeal = ref('')
 const diaryToday = ref(0)
 const reminder = ref('')
 const capturing = ref(false)
+const draft = ref(null)
+async function scan(event,kind) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file || capturing.value) return
+  capturing.value = true
+  draft.value = null
+  let items = []
+  try {
+    const imageDataUrl = await compressToDataUrl(file)
+    const result = await recognizeMeal({kind,imageDataUrl})
+    items = result.data.items || []
+  } catch { /* allow manual input */ }
+  capturing.value = false
+  draft.value = {kind,items:items.length ? items : [{name:'',portion:''}],
+    message:items.length ? '请修改识别有误的内容，确认后再推荐。' : '没能看清照片，请手动补充。'}
+}
+function confirmPhoto() {
+  const items = draft.value.items.filter(i=>i.name)
+  if (!items.length) return alert('请至少填写一项')
+  sessionStorage.setItem('meal_photo',JSON.stringify({kind:draft.value.kind,items}))
+  goRecommend()
+}
 
 const nutrition = ref(null)
 const nutritionLoading = ref(false)
@@ -301,7 +343,7 @@ onMounted(() => {
   // 营养建议优先读缓存
   const cached = getCachedNutrition()
   if (cached) { nutrition.value = cached }
-  else loadNutrition()
+  else nutrition.value = summarize(diary)
 
   // 若已授权过位置，读出缓存
   location.value = getSavedLocation()
@@ -317,8 +359,8 @@ function setBudget(val) {
   saveCtx()
 }
 function saveBudgetCustom() {
-  const min = budgetMin.value.trim()
-  const max = budgetMax.value.trim()
+  const min = String(budgetMin.value).trim()
+  const max = String(budgetMax.value).trim()
   ctx.budget = (min && max) ? `${min}~${max} 元` : (min ? `≥ ${min} 元` : (max ? `≤ ${max} 元` : ''))
   saveCtx()
 }
@@ -353,11 +395,12 @@ function goRecommend() {
 }
 
 async function loadNutrition() {
+  if (nutritionLoading.value) return
   nutritionLoading.value = true
   const r = await dailyNutrition({
     profile: getProfile(),
     ageMode: deriveAgeMode(getProfile()),
-    recentDiary: getDiary().slice(0, 10),
+    recentDiary: getDiary().slice(0, 3).map(({items,meal})=>({items,meal})),
     todayContext: { ...ctx, personalNote: personalNote.value, budget: ctx.budget }
   })
   nutritionLoading.value = false
@@ -368,16 +411,15 @@ async function loadNutrition() {
 function onPickPhoto(e) {
   const file = e.target.files && e.target.files[0]
   e.target.value = ''
-  if (!file) return
+  if (!file || capturing.value) return
   capturing.value = true
   compressToDataUrl(file).then(async (dataUrl) => {
     const r = await recognizeMeal({
-      imageDataUrl: dataUrl,
-      profile: getProfile(),
-      recentStores: getDeliveryStores(5)
+      imageDataUrl: dataUrl
     })
     capturing.value = false
     const items = (r && r.ok && r.data && r.data.items) || []
+    if (!items.length) alert('没有识别到菜品，请在下一页手动填写。')
     setPending('recognize', { items, imageSrc: dataUrl })
     router.push('/capture/confirm')
   }).catch(() => {
@@ -411,6 +453,10 @@ function compressToDataUrl(file) {
 </script>
 
 <style scoped>
+.photo-actions { margin-top: 20px; justify-content: center; }
+.ingredient { display:flex; gap:8px; align-items:center; margin:8px 0; }
+.ingredient .input { flex:1; min-width:0; }
+.ingredient .tag { flex-shrink:0; }
 .head-card { padding: 8px 0 32px; border-bottom: 1px solid rgba(74,52,40,0.10); }
 .greet {
   font-size: 34px; font-weight: 300;

@@ -3,19 +3,38 @@ const K_PROFILE = 'meal_profile'
 const K_DIARY = 'meal_diary'
 const K_TODAY = 'meal_today_ctx'
 const K_LAST_RECO = 'meal_last_reco'
-const K_PENDING = 'meal_pending'  // 页面间临时数据（识别结果、当前选中的推荐卡）
+const K_PENDING = 'meal_pending' // 页面间临时数据（识别结果、当前选中的推荐卡）
 
 function readJSON(key, fallback) {
-  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback } catch (e) { return fallback }
+  try {
+    const v = localStorage.getItem(key)
+    return v ? JSON.parse(v) : fallback
+  } catch (e) {
+    return fallback
+  }
 }
 function writeJSON(key, val) {
-  try { localStorage.setItem(key, JSON.stringify(val)) } catch (e) {}
+  if (key === K_TODAY) localStorage.removeItem(K_LAST_RECO)
+  if ([K_PROFILE, K_DIARY].includes(key)) {
+    localStorage.removeItem(K_LAST_RECO)
+    localStorage.removeItem(K_NUTRITION)
+    setPending('pick', null)
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify(val))
+  } catch (e) {}
 }
 
-export function getProfile() { return readJSON(K_PROFILE, null) }
-export function setProfile(p) { writeJSON(K_PROFILE, p) }
+export function getProfile() {
+  return readJSON(K_PROFILE, null)
+}
+export function setProfile(p) {
+  writeJSON(K_PROFILE, p)
+}
 
-export function getDiary() { return readJSON(K_DIARY, []) }
+export function getDiary() {
+  return readJSON(K_DIARY, [])
+}
 export function appendDiary(entry) {
   const list = getDiary()
   list.unshift(Object.assign({ id: Date.now(), createdAt: Date.now() }, entry))
@@ -23,25 +42,40 @@ export function appendDiary(entry) {
   return list
 }
 export function updateDiary(id, patch) {
-  const list = getDiary().map(x => x.id === id ? Object.assign({}, x, patch) : x)
+  const list = getDiary().map((x) => (x.id === id ? Object.assign({}, x, patch) : x))
   writeJSON(K_DIARY, list)
   return list
 }
 export function deleteDiary(id) {
-  const list = getDiary().filter(x => x.id !== id)
+  const list = getDiary().filter((x) => x.id !== id)
   writeJSON(K_DIARY, list)
   return list
 }
 
-export function getTodayContext() { return readJSON(K_TODAY, null) }
-export function setTodayContext(ctx) { writeJSON(K_TODAY, Object.assign({ savedAt: Date.now() }, ctx)) }
+export function getTodayContext() {
+  const ctx = readJSON(K_TODAY, null)
+  return new Date(ctx?.savedAt).toDateString() === new Date().toDateString() ? ctx : null
+}
+export function setTodayContext(ctx) {
+  writeJSON(K_TODAY, { ...ctx, savedAt: Date.now() })
+}
 
-export function getLastReco() { return readJSON(K_LAST_RECO, null) }
-export function setLastReco(r) { writeJSON(K_LAST_RECO, r) }
+export function getLastReco() {
+  const last = readJSON(K_LAST_RECO, null)
+  return last?.version === 2 && Date.now() - last.at < 1800000 ? last : null
+}
+export function setLastReco(r) {
+  writeJSON(K_LAST_RECO, r)
+}
 
 const K_NUTRITION = 'meal_nutrition'
-export function getCachedNutrition() { return readJSON(K_NUTRITION, null) }
-export function setCachedNutrition(n) { writeJSON(K_NUTRITION, n) }
+export function getCachedNutrition() {
+  const n = readJSON(K_NUTRITION, null)
+  return n?.date === new Date().toDateString() ? n.data : null
+}
+export function setCachedNutrition(n) {
+  writeJSON(K_NUTRITION, { date: new Date().toDateString(), data: n })
+}
 
 export function getPending(key) {
   const p = readJSON(K_PENDING, {})
@@ -54,7 +88,11 @@ export function setPending(key, val) {
 }
 
 export function clearAll() {
-  [K_PROFILE, K_DIARY, K_TODAY, K_LAST_RECO, K_PENDING, K_LOCATION].forEach(k => localStorage.removeItem(k))
+  sessionStorage.removeItem('meal_photo')
+  sessionStorage.removeItem('meal_force_refresh')
+  ;[K_PROFILE, K_DIARY, K_TODAY, K_LAST_RECO, K_PENDING, K_LOCATION, K_MEMORY, K_NUTRITION].forEach((k) =>
+    localStorage.removeItem(k)
+  )
 }
 
 // —— 地理位置（用于附近餐厅推荐） ——
@@ -75,11 +113,11 @@ export function clearLocation() {
 }
 // 请求浏览器定位，返回 Promise<{lat,lng,accuracy}|null>
 export function requestGeolocation(timeoutMs) {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(null)
     const t = setTimeout(() => resolve(null), timeoutMs || 8000)
     navigator.geolocation.getCurrentPosition(
-      pos => {
+      (pos) => {
         clearTimeout(t)
         const loc = {
           lat: pos.coords.latitude,
@@ -89,7 +127,10 @@ export function requestGeolocation(timeoutMs) {
         saveLocation(loc)
         resolve(loc)
       },
-      () => { clearTimeout(t); resolve(null) },
+      () => {
+        clearTimeout(t)
+        resolve(null)
+      },
       { enableHighAccuracy: false, maximumAge: 5 * 60 * 1000, timeout: timeoutMs || 8000 }
     )
   })
@@ -98,13 +139,13 @@ export function requestGeolocation(timeoutMs) {
 // 收集最近使用过的外卖店铺，供推荐参考
 export function getDeliveryStores(limit) {
   const map = {}
-  getDiary().forEach(d => {
+  getDiary().forEach((d) => {
     const s = (d.deliveryStore || '').trim()
     if (!s) return
     if (!map[s]) map[s] = { name: s, count: 0, last: 0, dishes: [] }
     map[s].count += 1
     map[s].last = Math.max(map[s].last, d.createdAt || 0)
-    ;(d.items || []).forEach(it => {
+    ;(d.items || []).forEach((it) => {
       if (it && it.name && !map[s].dishes.includes(it.name)) map[s].dishes.push(it.name)
     })
   })
@@ -133,7 +174,7 @@ export function decodeProfileText(text) {
     const json = decodeURIComponent(escape(atob(body)))
     const obj = JSON.parse(json)
     if (obj && obj.profile) return obj.profile
-    if (obj && obj.basic) return obj              // 兼容直接粘 JSON
+    if (obj && obj.basic) return obj // 兼容直接粘 JSON
   } catch (e) {
     try {
       const obj = JSON.parse(s)
@@ -146,6 +187,7 @@ export function decodeProfileText(text) {
 // 覆盖式导入本机画像
 export function importProfile(profile) {
   if (!profile) return false
+  saveMemory({ enabled: false, edits: [] })
   setProfile(Object.assign({}, profile, { onboarded: true }))
   return true
 }
@@ -157,4 +199,40 @@ export function deriveAgeMode(profile) {
   if (age >= 10 && age <= 17) return 'growth'
   if (age >= 60) return 'senior'
   return 'adult'
+}
+
+const K_MEMORY = 'meal_preferences'
+export function memorySettings() {
+  return readJSON(K_MEMORY, { enabled: true, edits: [] })
+}
+export function saveMemory(settings) {
+  writeJSON(K_MEMORY, settings)
+  setLastReco(null)
+}
+export function setPreference(name, weight) {
+  const settings = memorySettings()
+  settings.edits = [{ name, weight }, ...settings.edits.filter((x) => x.name !== name)]
+  saveMemory(settings)
+}
+
+// Recompute from diary events so removing feedback removes its effect too.
+export function preferences(diary = getDiary(), settings = memorySettings(), now = Date.now()) {
+  const scores = new Map()
+  if (settings.enabled)
+    for (const d of diary) {
+      const fb = d.feedback
+      if (!fb) continue
+      const age = Math.max(0, now - d.createdAt) / 86400000
+      const score =
+        ((fb.score - 3) / 2 + (fb.willAgain === '愿意' ? 0.5 : fb.willAgain === '不愿意' ? -1 : 0)) *
+        2 ** (-age / 30)
+      for (const item of d.items || []) {
+        const name = item.name?.split(' · ').at(-1)?.trim()
+        if (name) scores.set(name, (scores.get(name) || 0) + score)
+      }
+    }
+  for (const { name, weight } of settings.edits) scores.set(name, weight)
+  return Array.from(scores, ([name, weight]) => ({ name, weight: Math.round(weight * 10) / 10 }))
+    .filter((m) => Math.abs(m.weight) >= 0.2)
+    .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
 }

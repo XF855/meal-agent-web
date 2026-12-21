@@ -1,11 +1,12 @@
 <template>
   <div>
-    <p class="subtitle" v-if="loading">Agent 正在读取你的画像和今日状态…</p>
+    <p class="subtitle" v-if="loading">正在结合你的口味和今天的安排挑选…</p>
     <p class="places-note" v-else-if="nearbyUsed > 0">
       · 结合了附近 {{ nearbyUsed }} 家好评餐厅
     </p>
 
-    <div v-for="(p, idx) in picks" :key="p.key" class="card pick-card" @click="goDetail(idx)">
+    <p v-if="!loading && message" class="subtitle">{{ message }}</p>
+    <div v-for="(p, idx) in loading ? [] : picks" :key="p.dish" class="card pick-card" @click="goDetail(idx)">
       <div class="pick-title">{{ p.title }}</div>
       <div class="pick-dish">{{ p.dish }}</div>
       <div class="row">
@@ -18,6 +19,7 @@
     </div>
 
     <div v-if="!loading" class="card refine">
+      <button v-if="!picks.length" class="btn-ghost slim" @click="$router.push('/today')">返回今日，修改条件</button>
       <div class="q-title">换一批？告诉 Agent 想要什么方向</div>
       <button class="btn-ghost slim" @click="load('healthier')">🥗 想更健康的</button>
       <button class="btn-ghost slim" @click="load('tastier')">😋 更符合口味的</button>
@@ -42,44 +44,58 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import * as agent from '../services/agent.js'
 import {
-  getProfile, getTodayContext, getDiary, setPending,
+  getProfile, preferences, memorySettings, setPreference, getTodayContext, getDiary, setPending,
   setLastReco, getLastReco, deriveAgeMode, getDeliveryStores,
   getSavedLocation, requestGeolocation
 } from '../services/store.js'
 
 const router = useRouter()
 const picks = ref([])
-const loading = ref(true)
+const loading = ref(false)
 const nearbyUsed = ref(0)
 const refineText = ref('')
 
-async function load(refineHint) {
+const message = ref('')
+let session = {pool:[],turns:[]}
+async function load(hint) {
+  if (loading.value) return
   loading.value = true
   const profile = getProfile()
-  const last = getLastReco()
-  const todayCtx = getTodayContext()
-  const wantsPlaces = todayCtx && todayCtx.scene === '餐厅'
-  let loc = wantsPlaces ? getSavedLocation() : null
-  if (wantsPlaces && !loc) loc = await requestGeolocation()
-  const r = await agent.recommend({
-    profile,
-    todayContext: todayCtx,
-    recentDiary: getDiary().slice(0, 6),
-    ageMode: deriveAgeMode(profile),
-    recentStores: getDeliveryStores(3),
-    location: loc,
-    refineHint,
-    previousPicks: last ? last.picks : null,
-    seed: Math.floor(Math.random() * 100000)
-  })
-  loading.value = false
-  if (r && r.ok) {
-    picks.value = r.data.picks || []
-    nearbyUsed.value = (r.meta && r.meta.nearbyPlacesCount) || 0
-    setLastReco({ picks: picks.value, nearbyUsed: nearbyUsed.value, refineHint, at: Date.now() })
-  } else {
-    alert('推荐失败')
+  const todayContext = getTodayContext() || {}
+  const refineHint = hint === null && session.pool.length ? '换一批' : hint
+  const remember = hint?.match(/^以后(少推荐|多推荐)(.{1,30})$/)
+  if (remember) setPreference(remember[2],remember[1]==='多推荐'?3:-3)
+  const diary = getDiary()
+  const settings = memorySettings()
+  const memory = preferences(diary,settings)
+  const payload = {
+    profile,todayContext,refineHint,turns:session.turns,photo:session.photo,
+    memory:memory.slice(0,8),
+    recentDiary:diary.slice(0,3).map(({items,meal,deliveryStore})=>({items,meal,deliveryStore})),
+    ageMode:deriveAgeMode(profile),recentStores:getDeliveryStores(3),
+    previousPicks:picks.value.map(({dish,key})=>({dish,key}))
   }
+  const local = agent.refine(session.pool,{...payload,memory},picks.value)
+  let r = local
+  if (!r) {
+    if (!session.photo && todayContext.scene === '餐厅') payload.location = getSavedLocation() || await requestGeolocation()
+    r = await agent.recommend(payload)
+    nearbyUsed.value = r.meta?.nearbyPlacesCount || 0
+    session.pool = r.data.picks || []
+    session.origin = r.source
+    session.info = r.data.notice
+  }
+  if (hint && !['tastier','healthier'].includes(hint)) session.turns.push(hint)
+  picks.value = r.data.picks || []
+  message.value = r.data.notice || ''
+  if (local && picks.value.length && session.info) message.value = session.info
+  if (local && picks.value.length && hint) {
+    const direction = {healthier:'优先展示清淡、蔬菜类搭配。',tastier:'已按口味偏好重新排序。'}[hint]
+    if (direction) message.value = direction + message.value
+  }
+  if (remember) message.value = '已更新口味记忆。' + message.value
+  loading.value = false
+  setLastReco({...session,version:2,picks:picks.value,nearbyUsed:nearbyUsed.value,message:message.value,at:Date.now()})
 }
 
 function goDetail(idx) {
@@ -99,11 +115,15 @@ onMounted(() => {
   const forceRefresh = sessionStorage.getItem('meal_force_refresh') === '1'
   if (forceRefresh) {
     sessionStorage.removeItem('meal_force_refresh')
+    session.photo = JSON.parse(sessionStorage.getItem('meal_photo') || 'null')
+    sessionStorage.removeItem('meal_photo')
     load(null)
     return
   }
   const last = getLastReco()
-  if (last && last.picks && last.picks.length) {
+  if (last?.picks) {
+    session = last
+    message.value = last.message || ''
     picks.value = last.picks
     nearbyUsed.value = last.nearbyUsed || 0
     loading.value = false

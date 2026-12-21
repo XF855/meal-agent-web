@@ -2,7 +2,9 @@
 
 NextMeal 是一个智能饮食决策 Agent，帮助用户在 1 分钟内决定"下一餐吃什么"。通过理解用户画像、饮食习惯、实时状态与地理位置，生成个性化餐食推荐，让每一餐的选择更省心、更安全、更愉快。
 
-**在线体验：** 部署到 Vercel 后，浏览器直接打开 `https://xxx.vercel.app` 即可使用，无需安装 App。
+**本地体验** 在 web 目录运行 `npm ci` 和 `npm run dev`。Vite 将 /api 转发到本机 3000 端口。没有后端时可体验本地参考搭配与手动录入。完整服务可用 `vercel dev` 或部署到 Vercel，根目录选 web。
+
+**离线验证** 运行 `npm test` 检查原有接口和新增逻辑，`npm run eval` 单独运行决策与工作流场景，`npm run build` 构建页面。测试使用模拟响应，不需要密钥。
 
 ---
 
@@ -32,7 +34,7 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 两步引导式建档，构建后续所有推荐的决策基础：
 
 - **基础信息：** 出生年份、身高体重、饮食类型（普通 / 素食 / 蛋奶素 / 清真 / 低碳水 / 高蛋白）
-- **过敏与忌口：** 预设选项（花生、海鲜、牛奶、大豆等）+ 支持自由文本自定义添加，**硬性排除**，绝不出现于推荐中
+- **过敏与忌口：** 预设选项（花生、海鲜、牛奶、大豆等）+ 支持自由文本自定义添加，过滤已知冲突，实际配料与交叉接触风险需另行确认
 - **健康偏好：** 软性倾向（低钠 / 低糖 / 低脂 / 低嘌呤 / 多蔬菜 / 多蛋白），引导方向而非严格禁止
 - **口味画像：** 菜系偏好（川菜、粤菜、日料、韩料等 12 类）、辣度、最爱食物、不喜欢食物
 
@@ -55,7 +57,7 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 
 ### 2.4 三选一推荐
 
-每次推荐固定返回三张卡片，各有侧重：
+每次最多返回三张卡片，约束冲突时允许少于三张，各有侧重：
 
 | 卡片 | 定位 | 优先维度 |
 |------|------|----------|
@@ -78,7 +80,7 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 
 - 添加多位参与者，各自填写口味、辣度、过敏、忌口
 - 支持粘贴朋友分享的 `MEAL1:` 画像文本，一键导入偏好
-- Agent 合并全员画像：找出共同安全菜系，硬性排除任一成员过敏/忌口，预算取均值
+- Agent 合并全员画像：找出共同安全菜系，硬性排除任一成员过敏/忌口，按所选人均预算检查
 - 输出三套方案：最适合所有人 / 最有趣 / 最方便
 - 餐厅场景下整合 Google Places 推荐附近餐厅
 
@@ -101,125 +103,20 @@ NextMeal 不做严格节食计划，不粗暴划分"健康 / 不健康"食物，
 
 ---
 
-## 三、系统架构
+## 三、Agent 的执行过程
 
-### 3.1 三层设计
+1. **本地处理**。在今日页拍菜单，修改识别的菜名和价格，再确认。菜单筛选、换批和排序使用确认后的数据。普通推荐也复用当前候选，支持“便宜一点”“不要鸡肉”“预算25元”。候选用尽时普通换批才请求新方案。看冰箱会把确认后的食材发给推荐接口，保留包含已确认食材的做法。两种照片都不会直接写入日记。
+2. **标准推荐**。服务端压缩画像、三餐记录与店铺摘要。餐厅场景在有坐标和密钥时查询附近店铺，过滤明确歇业的店铺。餐厅推荐和实际菜单有区别，价格只作估算。
+3. **按需规划**。较长请求或“结合最近饮食”等需求可触发一次结构化规划。模型从本次可用的 memory、recent、nutrition、nearby 中选择工具，程序校验、去重并执行。工具参数由服务端根据请求生成。地图失败则只提供选菜建议，规划失败则使用默认流程。
+4. **验证和修正**。按画像、聚餐成员、任务中的显式排除项和价格区间过滤。所有候选都被排除且预算允许时，尝试一次修正。规则基于文本和已知别名，可能漏判或误判，无法验证未披露的成分、宗教认证或交叉接触。照片识别也可能出错，务必核对。
+5. **本地降级**。无密钥、服务失败或额度不足时，普通推荐从少量参考搭配中筛选。识别失败返回空列表，用户可手填。为兼容旧接口，服务端仍使用 source=mock 标识降级。模型调用次数、耗时和用量只在可选服务端日志中出现。
 
-```
-┌─────────────────────────────────────────────────────────┐
-│  前端 (静态 SPA, Vercel Edge Network)                    │
-│  Vue 3 · vue-router · localStorage                      │
-│  只负责 UI 与本地状态；所有智能通过 fetch 请求后端        │
-└──────────────────────┬──────────────────────────────────┘
-                       │  POST /api/agent  { action, payload }
-                       ▼
-┌─────────────────────────────────────────────────────────┐
-│  Serverless Function (Node.js, /api/agent.js)            │
-│  唯一后端入口，按 action 路由                             │
-│  持有服务端密钥（前端不可见）                     │
-│  任何失败自动降级 Mock，UI 永不断线                       │
-└──────────────────────┬──────────────────────────────────┘
-                       │  POST
-                       ▼
-┌─────────────────────────────────────────────────────────┐
-│  DeepSeek Chat Completions / OpenAI Responses                                     │
-│  默认模型 deepseek-flash                                │
-│  Vision 模式: recognizeMeal 传 base64 图片                │
-│  共用 JSON Schema 定义输出格式             │
-└─────────────────────────────────────────────────────────┘
-```
+## 四、记忆与决策
 
-### 3.2 五个 API Action
-
-| Action | 触发场景 | 关键输入 | 输出结构 |
-|--------|----------|----------|----------|
-| `recognizeMeal` | 今日拍照 | `imageDataUrl`, `profile`, `recentStores` | `{items: [{name, portion}]}` |
-| `recommend` | 帮我决定 / 换一批 | `profile`, `todayContext`, `recentDiary`, `ageMode`, `location`, `refineHint` | `{picks: [...]}` |
-| `dailyNutrition` | 今日页加载 | `profile`, `ageMode`, `recentDiary`, `todayContext` | `{items: [{name, portion, why}], summary}` |
-| `party` | 聚餐生成方案 | `members[]`, `party{scene, budget}`, `location` | `{picks: [{key, title, dish, reason, budget, notes}]}` |
-| `chat` | 详情页追问 | `userText`, `profile`, `todayContext`, `history` | `{reply, cards, note}` |
-
-### 3.3 Google Places 附近餐厅集成
-
-触发条件：`todayContext.scene === '餐厅'` 且用户授权定位。
-
-1. 浏览器获取 `{lat, lng}`，缓存 30 分钟
-2. Recommend / Party 时后端调 `POST https://places.googleapis.com/v1/places:searchNearby`
-3. 搜索半径 3000m，涵盖 `restaurant` / `meal_takeaway` / `fast_food_restaurant` / `cafe` / `bakery`
-4. FieldMask 精准选择字段（成本优化）
-5. 客户端二次过滤：评分 ≥ 3.0、评价数 ≥ 3，按评分→距离排序取前 8
-6. 按菜系类型注入 `typicalDishes` 线索，帮模型判断餐厅可能提供的菜品
-7. 注入模型上下文，模型选择具体餐厅、引用评分和距离
-8. 推荐卡附带 Google Maps 深度链接
-
-**优雅降级：** Places API 报错、Key 缺失、用户拒绝定位时，静默回退为不带附近餐厅的普通推荐，UI 永不白屏。
-
-### 3.4 架构设计原则
-
-- **Key 只在服务端：** H5 前端源码人人可见，DeepSeek、OpenAI 与 Google Places Key 必须放在 Serverless 环境变量
-- **无跨域问题：** 浏览器只请求同源 `/api/agent`，请求永不离开 Vercel 域
-- **Mock 兜底：** 网络抖动、额度耗尽、代理故障全部降级为确定性 Mock 数据
-- **Serverless 无状态：** 所有用户数据（画像、日记、今日状态）存储在浏览器 `localStorage`，服务端不存任何个人信息，评委各自独立
-- **结构化输出** DeepSeek 使用 JSON 模式和服务端字段校验，OpenAI 使用严格 JSON Schema。
-
----
-
-## 四、推荐引擎
-
-### 4.1 设计思路
-
-**关键决策：推荐排序逻辑完全交给模型，前端只做数据组装。** 利用大模型对饮食文化的自然语言理解能力；代价是每次结果不完全可复现——在饮食推荐场景中可接受。
-
-### 4.2 System Prompt 核心约束
-
-1. **安全优先：** 过敏和忌口硬性排除，绝不出现于任何推荐
-2. **约束分级：** `allergies`（硬排除）> `taboos`（硬排除）> `healthPrefs`（软倾向）
-3. **固定卡片结构：** 单人 balanced/crave/easy，聚餐 all/fun/easy
-4. **菜名具体化：** 附份量、做法或点单方式
-5. **店铺记忆：** 有 `recentStores` 时优先推荐常吃店铺的菜
-6. **附近餐厅：** 有 `nearbyPlaces` 时三张卡至少两张来自附近餐厅，格式"餐厅名 · 菜品"，reason 写评分和距离
-7. **方向响应：** `refineHint` 非空时显著向该方向靠拢
-8. **强制 JSON：** 按服务商选择 JSON 模式或 Structured Outputs
-
-### 4.3 输入上下文
-
-```json
-{
-  "profile": {
-    "basic": { "birthYear", "height", "weight", "allergies", "taboos", "healthPrefs", "diet" },
-    "prefer": { "cuisines", "spicy", "favorites", "dislikes" }
-  },
-  "todayContext": { "hunger", "mood", "time", "scene", "crave", "personalNote", "budget" },
-  "recentDiary": [/* 最近 6 条带反馈的饮食记录 */],
-  "ageMode": "adult | growth | senior",
-  "recentStores": [/* 从日记聚合的常吃店铺 */],
-  "nearbyPlaces": [/* Google Places 排名前 8（如有） */],
-  "refineHint": "healthier | tastier | null | 自由文本",
-  "previousPicks": [/* 上一批推荐，用于去重 */]
-}
-```
-
-### 4.4 输出结构
-
-```json
-{
-  "picks": [
-    {
-      "key": "balanced",
-      "title": "今天最合适",
-      "dish": "番茄虾仁豆腐煲 + 一拳米饭 + 一份青菜",
-      "reason": "最近两餐蛋白质多为猪肉，换成虾和豆腐更丰富。",
-      "budget": "30~45 元",
-      "time": "25 分钟",
-      "allergens": ["虾", "大豆"],
-      "swaps": ["虾仁 ↔ 鸡胸肉"],
-      "howto": "外卖搜'豆腐煲'，或在家：热油姜蒜，番茄炒软后加水、豆腐、虾仁煮 5 分钟。"
-    }
-  ]
-}
-```
-
----
+- 日记反馈根据评分和复购意愿加权，半衰期 30 天。删除日记会移除该记录的贡献。我的 → 口味记忆支持手动切换、忽略条目和关闭反馈学习。忽略条目会保留本地零权重标记，原始日记独立保存。也可在推荐输入框说“以后少推荐牛肉”。只发权重绝对值最高的八项偏好。
+- 会话保存上次候选及增量条件，30 分钟内可返回查看。每日状态和营养缓存按本地日期失效。今日页初次展示用本地摘要，点刷新才请求模型。日记和画像修改时清理推荐及营养缓存。
+- 个人排序考虑口味、历史反馈、近期重复和调整方向。菜单在相近排名中优先选择不同主食。多人排序用菜系和辣度估算每个人的匹配分，优先提高最低分，同分参考平均值。评分是启发式估计。
+- 评估集覆盖单人及多人已知禁忌、预算边界、记忆衰减、工具选择与失败、额度、并发合并和图片任务。离线结果只验证程序行为，不能推断线上模型准确率、实际节省金额或真实食物安全。
 
 ## 五、页面与用户流程
 
@@ -284,7 +181,10 @@ web/
 ├── vercel.json                   SPA 回退规则
 ├── .env.example                  环境变量示例
 ├── api/
-│   └── agent.js                  Vercel Serverless Function（唯一后端，765 行）
+│   └── agent.js                  Vercel 入口、请求校验与并发去重
+├── server/                       编排、模型、地图、上下文、预算
+├── shared/decision.js            客户端和服务端共用的筛选与排序
+├── test/                         模拟接口与离线评估
 └── src/
     ├── main.js                   挂载 App、注册 router、引入全局样式
     ├── App.vue                   根容器 + TabBar + 页面过渡动效
@@ -292,7 +192,7 @@ web/
     ├── components/
     │   └── TabBar.vue            底部导航：今日 / 聚餐 / 日记 / 我的
     ├── services/
-    │   ├── agent.js              统一 fetch → /api/agent；失败降级本地 mock
+    │   ├── agent.js              统一 fetch → /api/agent；本地调优与断网降级
     │   └── store.js              localStorage 封装 + 画像导出/导入 + 店铺聚合 + 定位缓存
     ├── styles/
     │   └── global.css            CSS 变量设计系统 + 全局组件样式
@@ -309,13 +209,14 @@ web/
 
 - 无需用户账号、无密码、无数据库
 - 每台设备独立会话，评委互不干扰
-- 服务端零个人信息合规负担
+- 调用模型时会发送任务相关的画像、近期记录、记忆摘要或图片。坐标用于地图查询。服务商的留存规则以其政策为准。
 
 | localStorage Key | 内容 | 写入位置 |
 |------------------|------|----------|
 | `meal_profile` | 长期画像 `{basic, prefer, onboarded}` | 建档页、我的页导入 |
 | `meal_diary` | 日记数组，含反馈 `[{id, meal, items[], feedback}]` | 确认页、详情页、反馈页 |
 | `meal_today_ctx` | 今日状态 + 个性化补充 + 预算 | 今日页 |
+| `meal_preferences` | 学习开关及手动偏好 | 我的页、推荐页 |
 | `meal_last_reco` | 上次推荐 `{picks, refineHint}` | 推荐列表页 |
 | `meal_pending` | 页面间临时数据 | 今日→确认、列表→详情 |
 | `meal_nutrition` | 今日营养建议缓存 | 今日页 |
@@ -338,7 +239,7 @@ MEAL1:eyJ2IjoxLCJleHBvcnRlZEF0IjoxNzIwMDAsInByb2ZpbGUiOnsiYmFzaWMiOns...
 - **不作医疗诊断**，遇到严重症状描述应引导专业医疗
 - **未成年人保护**：成长模式不推快速减重、不用 BMI 评价
 - **画像导出可控**：用户主动选择导出
-- **不用用户数据训练公共模型**：Prompt 里的画像仅用于当次推荐，Serverless 请求结束即抛弃
+- 服务端进程在内存中按客户端地址记录当日用量。不要在日志中输出完整请求或响应。
 
 ---
 
@@ -394,29 +295,17 @@ MEAL1:eyJ2IjoxLCJleHBvcnRlZEF0IjoxNzIwMDAsInByb2ZpbGUiOnsiYmFzaWMiOns...
 | `OPENAI_MODEL` | 可选 | `gpt-4.1-mini` | 需支持图片、结构化输出及 temperature |
 | `GOOGLE_PLACES_API_KEY` | 可选 | — | 启用附近餐厅推荐 |
 
-默认优先使用 DeepSeek。配置了 OpenAI 密钥后，如果 DeepSeek 密钥缺失或调用失败，后端会把同一请求（可能包含饮食资料或照片）发给 OpenAI，可能产生额外费用。如需仅用 DeepSeek，请移除 OpenAI 密钥。所有服务不可用时返回模拟数据。
+### 9.2 成本与隐私
 
-**注意：** 添加环境变量后需 Redeploy（取消勾选 "Use existing Build Cache"）。
+参考 .env.example。现有部署默认使用已有密钥。若配置了两个供应商，主服务失败后可能将同一份资料发给备用服务，重试同样计入额度。设置 VISION_PROVIDER=openai 且已配置 OpenAI 密钥时，图片请求直接发给 OpenAI。请核对视觉模型是否支持图片输入。
 
-### 9.2 验证 Agent 是否接通
+| 设置 | 默认值 | 含义 |
+|---|---|---|
+| AGENT_MODE | hybrid | local 禁止服务端向模型及地图发送请求 |
+| MAX_LLM_CALLS_PER_TASK | 2 | 每个后端任务的模型尝试上限，含规划、备用与修正。普通最多 2 次，复杂最多 3 次。图片识别和确认后生成做法属于两个任务 |
+| TASK_OUTPUT_LIMIT | 3200 | 按每次请求的最大输出预留，非实际账单。另限制模型输入 JSON 字符数 |
+| DAILY_CLIENT_CALLS | 30 | 单实例中每个客户端地址的模型与地图请求合计，按 UTC 日期重置 |
+| DAILY_INSTANCE_CALLS | 300 | 单实例当日外部请求上限 |
+| AGENT_TRACE | 0 | 设为 1 在服务端记录步骤、耗时、调用次数与供应商返回的用量，不记录原始内容 |
 
-打开线上地址 → 走到"帮我决定" → F12 Network → 查看 `/api/agent` 响应：
-- `"source": "deepseek"` → DeepSeek 返回结果
-- `"source": "openai"` → OpenAI 返回结果
-- `"source": "mock"` → 未获得可用模型结果，去 Vercel Logs 排查
-- 5xx / `"source": "local-mock"` → 请求未到后端
-
-### 9.3 常见错误
-
-| 日志 | 原因 | 解决方案 |
-|------|------|----------|
-| `deepseek_http_401` | 密钥无效 | 检查 `DEEPSEEK_API_KEY` |
-| `deepseek_invalid_schema` | 返回字段不符合约定 | 检查模型与输出格式 |
-| `openai_http_401` | 密钥无效 | 检查 `OPENAI_API_KEY` |
-| `openai_http_400` | 请求参数或模型能力不兼容 | 更换 `OPENAI_MODEL` |
-| `openai_http_429` | 限流/额度耗尽 | 等待或切换模型 |
-| `openai_no_json` | 模型未返回 JSON | 检查模型是否拒绝回答 |
-| `places_http_403` | Google Places Key 无效或未启用 | 检查 Key 和 API 启用状态 |
-
----
-
+单个任务最多查一次地图。限额保存在进程内，冷启动重置，多实例不共享。共享出口的用户可能共用额度。生产全站硬预算需要共享计数器和服务商配额。图片计费、输入长度和模型单价会影响实际成本。

@@ -82,10 +82,11 @@
       </div>
     </div>
 
-    <button class="btn-primary" :disabled="running" @click="generate">
+    <button class="btn-primary" :disabled="running" @click="generate()">
       {{ running ? '正在生成…' : '生成聚餐方案' }}
     </button>
 
+    <p class="subtitle" v-if="message">{{ message }}</p>
     <p class="places-note" v-if="nearbyUsed > 0">· 结合了附近 {{ nearbyUsed }} 家好评餐厅</p>
 
     <div v-for="(p, idx) in picks" :key="p.key" class="card pick-card">
@@ -121,7 +122,7 @@
 <script setup>
 import { reactive, ref, onMounted } from 'vue'
 import { getProfile, decodeProfileText, getSavedLocation, requestGeolocation } from '../services/store.js'
-import { party as callParty } from '../services/agent.js'
+import { party as callParty, refine } from '../services/agent.js'
 
 const cuisineOptions = ['川菜', '粤菜', '湘菜', '本帮菜', '杭帮菜', '西北', '东北', '日料', '韩料', '东南亚', '西餐', '快餐']
 const spicyOptions = [
@@ -132,6 +133,8 @@ const spicyOptions = [
 const members = ref([])
 const party = reactive({ scene: '餐厅', budget: '40~80 元' })
 const picks = ref([])
+const message = ref('')
+let turns = []
 const running = ref(false)
 const nearbyUsed = ref(0)
 const refineText = ref('')
@@ -147,6 +150,7 @@ onMounted(() => {
     name: '我', isMe: true,
     cuisines: (my.prefer && my.prefer.cuisines) || [],
     spicy: (my.prefer && my.prefer.spicy) != null ? my.prefer.spicy : null,
+    diet: my.basic?.diet,
     allergies: (my.basic && my.basic.allergies) || [],
     taboos: (my.basic && my.basic.taboos) || [],
     healthPrefs: (my.basic && my.basic.healthPrefs) || []
@@ -175,8 +179,8 @@ function setBudget(val) {
   party.budget = val
 }
 function saveBudgetCustom() {
-  const min = budgetMin.value.trim()
-  const max = budgetMax.value.trim()
+  const min = String(budgetMin.value).trim()
+  const max = String(budgetMax.value).trim()
   party.budget = (min && max) ? `${min}~${max} 元` : (min ? `≥ ${min} 元` : (max ? `≤ ${max} 元` : ''))
 }
 function addMember() { members.value.push(newMember({ name: nextFriendName() })) }
@@ -197,6 +201,7 @@ function importFor(m) {
   const prefer = p.prefer || {}
   m.cuisines = prefer.cuisines || []
   m.spicy = prefer.spicy != null ? prefer.spicy : 1
+  m.diet = basic.diet
   m.allergies = basic.allergies || []
   m.taboos = basic.taboos || []
   m.healthPrefs = basic.healthPrefs || []
@@ -205,26 +210,31 @@ function importFor(m) {
 }
 
 async function generate(refineHint) {
+  if (running.value) return
+  if (refineHint === undefined) turns = []
+  message.value = ''
   running.value = true
+  const previous = refineHint === undefined ? [] : picks.value
   picks.value = []
-  const wantsPlaces = party.scene === '餐厅'
-  let loc = wantsPlaces ? getSavedLocation() : null
-  if (wantsPlaces && !loc) loc = await requestGeolocation()
   const allMembers = [meProfile, ...members.value.map(m => ({
     name: m.name || nextFriendName(),
     cuisines: m.cuisines, spicy: m.spicy,
-    allergies: m.allergies, taboos: m.taboos,
+    diet:m.diet, allergies: m.allergies, taboos: m.taboos,
     healthPrefs: m.healthPrefs
   }))]
-  const r = await callParty({
-    members: allMembers,
+  const payload = {
+    members: allMembers, turns,
     party: { ...party },
-    location: loc,
     refineHint,
-    seed: Math.floor(Math.random() * 100000)
-  })
+    previousPicks: previous.map(({dish,key})=>({dish,key}))
+  }
+  const local = refineHint && refine(previous,payload,previous)
+  if (!local && party.scene === '餐厅') payload.location = getSavedLocation() || await requestGeolocation()
+  const r = local || await callParty(payload)
   running.value = false
   if (r && r.ok) {
+    message.value = r.data.notice || ''
+    if (refineHint && !['healthier','tastier'].includes(refineHint)) turns.push(refineHint)
     picks.value = r.data.picks || []
     nearbyUsed.value = (r.meta && r.meta.nearbyPlacesCount) || 0
   } else {

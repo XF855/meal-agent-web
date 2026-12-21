@@ -21,6 +21,22 @@
       <button class="btn-ghost slim" @click="$router.push('/onboarding/basic')">修改</button>
     </div>
 
+    <div class="card">
+      <h2 class="title" style="font-size:17px;">口味记忆</h2>
+      <p class="subtitle">根据饭后反馈调整推荐。手动选择优先，不会修改过敏和忌口。</p>
+      <label class="row"><input type="checkbox" v-model="settings.enabled" @change="toggleLearning"/> 从反馈中学习</label>
+      <div class="row" v-for="m in learned" :key="m.name" style="margin-top:12px">
+        <span>{{ m.name }}</span>
+        <button class="tag active" @click="edit(m.name,m.weight>0?-3:3)">{{ m.weight>0?'喜欢':'少推荐' }} · 切换</button>
+        <button class="tag" @click="edit(m.name,0)">忘记</button>
+      </div>
+      <input class="input" style="margin-top:16px" v-model.trim="dish" maxlength="40" placeholder="菜名或食材，如番茄"/>
+      <div class="row" style="margin-top:10px">
+        <button class="tag" @click="edit(dish,3)">喜欢</button>
+        <button class="tag" @click="edit(dish,-3)">少推荐</button>
+      </div>
+    </div>
+
     <!-- 画像分享 -->
     <div class="card">
       <h2 class="title" style="font-size:17px;">分享 / 导入画像</h2>
@@ -45,11 +61,25 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  getProfile, deriveAgeMode, clearAll,
+  getProfile, deriveAgeMode, clearAll, memorySettings, saveMemory, preferences, setPreference,
   exportProfileText, decodeProfileText, importProfile
 } from '../services/store.js'
 
 const router = useRouter()
+const dish = ref('')
+const settings = ref(memorySettings())
+const learned = ref(preferences())
+function edit(name,weight) {
+  if (!name) return
+  setPreference(name,weight)
+  settings.value = memorySettings()
+  learned.value = preferences()
+  dish.value = ''
+}
+function toggleLearning() {
+  saveMemory(settings.value)
+  learned.value = preferences()
+}
 const profile = ref(null)
 const modeLabel = ref('')
 const exportText = ref('')
