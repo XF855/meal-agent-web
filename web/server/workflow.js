@@ -8,6 +8,7 @@ export function isComplex(action, p) {
   const text = intent(p)
   return (
     action === 'recommend' &&
+    !Object.keys(p.filters || {}).length &&
     !p.photo &&
     (text.length > 32 || /结合|根据|最近|上周|附近.*(?:预算|公里|米)|如果.*就/.test(text))
   )
@@ -121,7 +122,7 @@ export async function execute(action, p, run) {
     return accepted
   }
   let picks = verify(result.data)
-  if (!picks.length && p.photo?.kind !== 'menu' && !rejected.previous) {
+  if (!picks.length && p.photo?.kind !== 'menu' && !rejected.previous && !base.required) {
     run.event('replan', 'constraints')
     const repair = await ask({
       ...input,

@@ -300,3 +300,15 @@ test('changing batch excludes old dishes and never retries an all-repeat respons
   assert.equal(calls.length, 1)
   assert.deepEqual(result.data.picks, [])
 })
+
+test('shortcut conditions reach the model and reject mismatched replacements without retry', async (t) => {
+  const calls = transport(t, [{ picks: [pick('麻辣面'), pick('清蒸鱼', '33元'), pick('清炒白菜', '19元')] }])
+  const result = await request({
+    todayContext: home,
+    refineHint: '调整条件',
+    filters: { light: true, cap: 25 }
+  })
+  assert.deepEqual(result.data.picks, [])
+  assert.equal(calls.length, 1)
+  assert.match(input(calls[0]).required.join(' '), /清淡.*25元/)
+})

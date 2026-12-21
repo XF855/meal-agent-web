@@ -2,9 +2,8 @@ import { lightScore, upperPrice, select, notice } from '../../shared/decision.js
 import { nextTick, ref } from 'vue'
 
 // Keep usable cards when a refresh is exhausted, rechecking newly edited party restrictions.
-export function retainPrevious(result, previous, payload, fresh) {
-  if ((!fresh && payload.refineHint !== '换一批') || result.data.clarify || result.data.picks?.length)
-    return false
+export function retainPrevious(result, previous, payload) {
+  if (payload.refineHint !== '换一批' || result.data.clarify || result.data.picks?.length) return false
   const picks = select(previous, payload)
   if (!picks.length) return false
   result.data.picks = picks
@@ -14,10 +13,8 @@ export function retainPrevious(result, previous, payload, fresh) {
 
 export function useRefinement() {
   const status = ref(null)
-  const retryHint = ref('')
 
-  function feedback(payload, picks, local) {
-    retryHint.value = ''
+  function feedback(payload, picks) {
     const hint = payload.refineHint
     if (!hint) return ''
     const direction = {
@@ -27,6 +24,12 @@ export function useRefinement() {
       便宜一点: '价格从低到高'
     }[hint]
     nextTick(() => status.value?.scrollIntoView({ block: 'center' }))
+    if (hint === '调整条件') {
+      if (!picks.length) return '可点击条件旁的 × 撤销筛选。'
+      return Object.keys(payload.filters || {}).length
+        ? '找到 ' + picks.length + ' 个符合条件的方案。'
+        : '已取消快捷筛选。'
+    }
     if (!picks.length) return ''
     if (hint === '换一批')
       return picks.some((x) => !payload.previousPicks.some((y) => y.dish === x.dish))
@@ -35,16 +38,14 @@ export function useRefinement() {
     if (typeof direction !== 'string') return ''
     const previous = payload.previousPicks
     const unchanged = previous.length === picks.length && picks.every((x, i) => x.dish === previous[i].dish)
-    if (local && payload.photo?.kind !== 'menu') retryHint.value = hint
     if (hint === '便宜一点' && !Number.isFinite(upperPrice(picks[0].budget))) return '暂无可比较的价格。'
     if (hint === '吃得清淡点' && !picks.some((x) => lightScore(x.dish) > 0))
       return '这批菜里没有明显清淡的选项。'
     if (unchanged) {
       return `按${direction}筛选后，推荐顺序没有变化。可在下方补充具体要求。`
     }
-    retryHint.value = ''
     return `已按${direction}调整，首选「${picks[0].dish}」。`
   }
 
-  return { status, retryHint, feedback }
+  return { status, feedback }
 }

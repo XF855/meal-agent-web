@@ -1,3 +1,5 @@
+import { lightScore, matchesFilters } from './filters.js'
+export { lightScore }
 // Explicit constraints survive every turn. Soft preferences only change order.
 const aliases = {
   花生: '花生|落花生|花生酱|花生油',
@@ -60,7 +62,9 @@ export function constraints(p) {
       for (const other of m[1].split(/和|或|以及/).slice(1)) if (other) avoid.add(other)
     }
   }
+  if (Number.isFinite(p.filters?.cap)) max = Math.min(max, p.filters.cap)
   return {
+    filters: p.filters,
     min,
     max,
     avoid: [...avoid],
@@ -104,6 +108,11 @@ function mealPrices(label) {
   return numbers(label)
 }
 
+export function lowerPrice(label) {
+  const amounts = mealPrices(label)
+  return amounts.length ? Math.min(...amounts) : Infinity
+}
+
 export function upperPrice(label) {
   const amounts = mealPrices(label)
   return amounts.length ? Math.max(...amounts) : Infinity
@@ -111,6 +120,7 @@ export function upperPrice(label) {
 
 export function rejection(pick, rules) {
   if (!pick?.dish) return 'missing_dish'
+  if (rules.filters && !matchesFilters(pick, rules.filters)) return 'adjustment'
   for (const field of ['dish', 'title', 'howto', 'notes']) {
     if (!safeText(pick[field] || '', rules)) return field
   }
@@ -144,11 +154,6 @@ function foodPreference(dish, prefer) {
   const matches = (text) =>
     typeof text === 'string' && text.split(/[、，,。；;\s]+/).some((word) => word && dish.includes(word))
   return (matches(prefer.favorites) ? 5 : 0) - (matches(prefer.dislikes) ? 6 : 0)
-}
-
-export function lightScore(dish) {
-  if (/油炸|炸鸡|麻辣|香辣|红油|干锅|重口|烧烤/.test(dish)) return -10
-  return /清淡|清蒸|清炒|清汤|白灼|水煮蛋|凉拌|沙拉|蒸蛋|粥/.test(dish) ? 10 : 0
 }
 
 export function matchLabels(pick, payload) {

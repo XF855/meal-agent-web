@@ -74,7 +74,7 @@ const replyData = ref(null)
 const last = getLastReco()
 const warning = last?.info || (getProfile()?.basic?.allergies?.length ? '请在食用前核实配料和交叉接触风险。' : '')
 const context = {
-  profile: getProfile(), todayContext: getTodayContext(), turns: last?.turns || [], photo: last?.photo
+  filters: last?.filters, profile: getProfile(), todayContext: getTodayContext(), turns: last?.turns || [], photo: last?.photo
 }
 const followUps = []
 const options = computed(() => questions(pick.value, context))

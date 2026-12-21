@@ -6,9 +6,10 @@
     </p>
 
     <p ref="status" role="status" v-if="!loading && message" class="subtitle">{{ message }}</p>
-    <button v-if="retryHint" class="tag" @click="load(retryHint, true)">
-      {{ retryHint === '便宜一点' ? '找更便宜的搭配' : '找更清淡的搭配' }}
-    </button>
+    <div v-if="!loading && active.length" class="row">
+      <button v-for="item in active" :key="item.key" class="tag active"
+              :aria-label="'取消' + item.title" @click="load('调整条件', item)">{{ item.title }} ×</button>
+    </div>
     <div class="row" v-if="!loading && clarify==='location'">
       <button class="tag" @click="load('使用当前位置')">使用当前位置</button>
       <button class="tag" @click="load('只推荐菜品')">只推荐菜品</button>
@@ -31,8 +32,8 @@
       <div class="q-title" v-if="clarify==='budget'">在下方输入新的预算</div>
       <div v-else-if="!clarify">
       <div class="q-title">想调整一下？</div>
-      <button class="btn-ghost slim" @click="load('吃得清淡点')">🥗 吃得清淡点</button>
-      <button class="btn-ghost slim" @click="load('便宜一点')">💰 便宜一点</button>
+      <button v-for="option in options" :key="option.key" class="btn-ghost slim"
+              @click="load('调整条件', option)">{{ option.title }}</button>
       <button class="btn-ghost slim" @click="load('换一批')">↻ 换一批</button>
       </div>
       <div class="refine-input-row">
@@ -52,6 +53,7 @@
 
 <script setup>
 import { matchLabels } from '../../shared/decision.js'
+import { useShortcuts, updatePool } from '../services/shortcuts.js'
 import { useRefinement, retainPrevious } from '../services/refinement.js'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -72,11 +74,12 @@ const refineText = ref('')
 const clarify = ref('')
 const labels = ref({})
 const message = ref('')
-const { status, retryHint, feedback } = useRefinement()
+const { status, feedback } = useRefinement()
+const { filters, context, options, active, adjust, fromText } = useShortcuts(picks)
 let session = {pool:[],turns:[]}
-async function load(hint, fresh = false) {
+async function load(hint, change) {
   if (loading.value) return
-  retryHint.value = ''
+  if (change) adjust(change)
   loading.value = true
   const profile = getProfile()
   const todayContext = getTodayContext() || {}
@@ -91,32 +94,35 @@ async function load(hint, fresh = false) {
   if(!todayContext.budget)todayContext.usualBudget=usualBudget(diary,settings,session.situation)
   const memory = contextualMemory(preferences(diary,settings),patterns(diary,settings),session.situation)
   const payload = {
+    filters: { ...filters.value },
     profile,todayContext,refineHint,turns:session.turns,photo:session.photo,
     memory:memory.slice(0,8),
     recentDiary:diary.slice(0,3).map(({items,meal,deliveryStore})=>({items,meal,deliveryStore})),
     ageMode:deriveAgeMode(profile),recentStores:getDeliveryStores(3),
     previousPicks:picks.value.map(({dish,key})=>({dish,key}))
   }
-  const local = !fresh && agent.refine(session.pool,{...payload,memory},picks.value)
+  context.value = { profile, todayContext, turns: session.turns, photo: session.photo }
+  session.filters = payload.filters
+  const local = agent.refine(session.pool,{...payload,memory},picks.value)
   let r = local
   if (!r) {
     if (!session.photo && todayContext.scene === '餐厅' && ![...session.turns,hint].includes('只推荐菜品')) payload.location = getSavedLocation() || await requestGeolocation()
     r = await agent.recommend(payload)
   }
-  const retained = retainPrevious(r, picks.value, payload, fresh)
+  const retained = retainPrevious(r, picks.value, payload)
   if (!local && !retained) {
     nearbyUsed.value = r.meta?.nearbyPlacesCount || 0
-    session.pool = r.data.picks || []
+    session.pool = updatePool(session.pool, r.data.picks || [], payload)
     session.origin = r.source
-    session.info = r.data.notice
+    if (r.data.picks?.length) session.info = r.data.notice
   }
-  if (hint && !['healthier','tastier','换一批','吃得清淡点','便宜一点'].includes(hint)) session.turns.push(hint)
+  if (hint && !['调整条件','healthier','tastier','换一批','吃得清淡点','便宜一点'].includes(hint)) session.turns.push(hint)
   picks.value = r.data.picks || []
   labels.value = session.labels = Object.fromEntries(picks.value.map(x => [x.dish, matchLabels(x, payload)]))
   clarify.value = session.clarify = r.data.clarify || ''
   message.value = r.data.notice || ''
-  if (local && !retained && picks.value.length && session.info) message.value = session.info
-  message.value = feedback(payload, picks.value, local) + message.value
+  if (local && !retained && picks.value.length && session.info && !change) message.value = session.info
+  message.value = feedback(payload, picks.value) + message.value
   if (remember) message.value = '已更新口味记忆。' + message.value
   loading.value = false
   setLastReco({...session,version:2,picks:picks.value,nearbyUsed:nearbyUsed.value,message:message.value,at:Date.now()})
@@ -131,7 +137,8 @@ function submitRefineText() {
   const val = refineText.value.trim()
   if (!val) return
   refineText.value = ''
-  load(val)
+  const change = fromText(val)
+  load(change ? '调整条件' : val, change)
 }
 
 onMounted(() => {
@@ -147,6 +154,8 @@ onMounted(() => {
   const last = getLastReco()
   if (last?.picks) {
     session = last
+    filters.value = last.filters || {}
+    context.value = { profile: getProfile(), todayContext: getTodayContext(), turns: last.turns, photo: last.photo }
     labels.value = last.labels || {}
     clarify.value = last.clarify || ''
     message.value = last.message || ''

@@ -1,5 +1,9 @@
+import { filterInstructions } from '../shared/filters.js'
+
 export function slimRecommendPayload(p) {
   const out = {}
+  const required = filterInstructions(p.filters)
+  if (required.length) out.required = required
   if (p.profile) {
     const b = p.profile.basic || {}
     const pr = p.profile.prefer || {}

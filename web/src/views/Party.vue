@@ -88,12 +88,13 @@
     </button>
 
     <p ref="status" role="status" class="subtitle" v-if="message">{{ message }}</p>
-    <button v-if="retryHint" class="tag" @click="generate(retryHint, true)">
-      {{ retryHint === '便宜一点' ? '找更便宜的搭配' : '找更清淡的搭配' }}
-    </button>
+    <div v-if="!running && active.length" class="row">
+      <button v-for="item in active" :key="item.key" class="tag active"
+              :aria-label="'取消' + item.title" @click="generate('调整条件', item)">{{ item.title }} ×</button>
+    </div>
     <p class="places-note" v-if="nearbyUsed > 0">· 结合了附近 {{ nearbyUsed }} 家好评餐厅</p>
 
-    <div v-for="(p, idx) in picks" :key="p.key" class="card pick-card">
+    <div v-for="(p, idx) in picks" :key="p.dish" class="card pick-card">
       <div class="pick-title">{{ p.title }}</div>
       <div class="pick-dish">{{ p.dish }}</div>
       <div class="row">
@@ -104,10 +105,10 @@
       <a v-if="p.mapsUrl" :href="p.mapsUrl" target="_blank" class="maps-link" @click.stop>Google Maps 查看 →</a>
     </div>
 
-    <div v-if="picks.length" class="card refine">
+    <div v-if="!running && (picks.length || active.length)" class="card refine">
       <div class="q-title">想调整一下？</div>
-      <button class="btn-ghost slim" @click="generate('吃得清淡点')">🥗 吃得清淡点</button>
-      <button class="btn-ghost slim" @click="generate('便宜一点')">💰 便宜一点</button>
+      <button v-for="option in options" :key="option.key" class="btn-ghost slim"
+              @click="generate('调整条件', option)">{{ option.title }}</button>
       <button class="btn-ghost slim" @click="generate('换一批')">↻ 换一批</button>
       <div class="refine-input-row">
         <input
@@ -125,6 +126,7 @@
 
 <script setup>
 import { useBudget, addTerms } from '../services/form.js'
+import { useShortcuts, updatePool } from '../services/shortcuts.js'
 import { useRefinement, retainPrevious } from '../services/refinement.js'
 import { reactive, ref, onMounted } from 'vue'
 import { getProfile, decodeProfileText, getSavedLocation, requestGeolocation } from '../services/store.js'
@@ -140,7 +142,8 @@ const members = ref([])
 const party = reactive({ scene: '餐厅', budget: '40~80 元' })
 const picks = ref([])
 const message = ref('')
-const { status, retryHint, feedback } = useRefinement()
+const { status, feedback } = useRefinement()
+const { filters, context, options, active, adjust, fromText } = useShortcuts(picks)
 let turns = []
 const running = ref(false)
 const nearbyUsed = ref(0)
@@ -216,14 +219,19 @@ function importFor(m) {
   alert('已导入。核对信息后再生成方案。')
 }
 
-async function generate(refineHint, fresh = false) {
+let pool = []
+async function generate(refineHint, change) {
   if (running.value || !validBudget()) return
   for (const m of members.value) {
     pushDraft(m, 'allergies', '_allergyDraft')
     pushDraft(m, 'taboos', '_tabooDraft')
   }
-  retryHint.value = ''
-  if (refineHint === undefined) turns = []
+  if (change) adjust(change)
+  if (refineHint === undefined) {
+    turns = []
+    filters.value = {}
+    pool = []
+  }
   message.value = ''
   running.value = true
   const previous = refineHint === undefined ? [] : picks.value
@@ -235,21 +243,24 @@ async function generate(refineHint, fresh = false) {
     healthPrefs: m.healthPrefs
   }))]
   const payload = {
+    filters: { ...filters.value },
     members: allMembers, turns,
     party: { ...party },
     refineHint,
     previousPicks: previous.map(({dish,key})=>({dish,key}))
   }
-  const local = !fresh && refineHint && refine(previous,payload,previous)
+  context.value = { party, members: allMembers, turns }
+  const local = refineHint && refine(pool,payload,previous)
   if (!local && party.scene === '餐厅') payload.location = getSavedLocation() || await requestGeolocation()
   const r = local || await callParty(payload)
   running.value = false
   if (r && r.ok) {
-    const retained = retainPrevious(r, previous, payload, fresh)
+    const retained = retainPrevious(r, previous, payload)
     message.value = r.data.notice || ''
-    if (refineHint && !['healthier','tastier','换一批','吃得清淡点','便宜一点'].includes(refineHint)) turns.push(refineHint)
+    if (refineHint && !['调整条件','healthier','tastier','换一批','吃得清淡点','便宜一点'].includes(refineHint)) turns.push(refineHint)
     picks.value = r.data.picks || []
-    message.value = feedback(payload, picks.value, local) + message.value
+    if (!local && !retained) pool = updatePool(pool, picks.value, payload)
+    message.value = feedback(payload, picks.value) + message.value
     if (!local && !retained) nearbyUsed.value = r.meta?.nearbyPlacesCount || 0
   } else {
     alert('生成失败，请稍后再试')
@@ -260,7 +271,8 @@ function submitRefineText() {
   const val = refineText.value.trim()
   if (!val) return
   refineText.value = ''
-  generate(val)
+  const change = fromText(val)
+  generate(change ? '调整条件' : val, change)
 }
 </script>
 

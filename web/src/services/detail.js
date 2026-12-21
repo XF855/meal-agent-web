@@ -13,8 +13,9 @@ export function questions(pick, context) {
     else if (/饭/.test(dish)) options.push(['换成面食', '主食换成面食，有什么搭配？'])
     else options.push(['换道菜', '用其他菜替换这道菜，有什么推荐？'])
   }
-  options.push(['清淡一点', '想吃得清淡一点，有什么替代方案？'])
+  if (!context.filters?.light) options.push(['清淡一点', '想吃得清淡一点，有什么替代方案？'])
   if (
+    !context.filters?.light &&
     context.profile?.prefer?.spicy > 0 &&
     !constraints(context).avoid.includes('辣') &&
     context.photo?.kind !== 'menu'
