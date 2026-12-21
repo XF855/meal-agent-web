@@ -90,6 +90,25 @@ function explanation(text, rules) {
   )
 }
 
+// Only collapse an itemized estimate when its parts add up to the stated total.
+// Unknown surcharges and ranges still go through the full budget check.
+function mealPrices(label) {
+  const match = String(label).match(/^\s*约?\s*(\d+(?:\.\d+)?)\s*元\s*[（(]([^()（）]+)[）)]\s*$/)
+  if (match) {
+    const parts = match[2].split(/[+＋]/)
+    if (parts.length > 1 && parts.every(part => /^[^\d]*\d+(?:\.\d+)?\s*元\s*$/.test(part))) {
+      const sum = parts.reduce((total, part) => total + numbers(part)[0], 0)
+      if (Math.abs(sum - Number(match[1])) < 0.001) return [Number(match[1])]
+    }
+  }
+  return numbers(label)
+}
+
+export function upperPrice(label) {
+  const amounts = mealPrices(label)
+  return amounts.length ? Math.max(...amounts) : Infinity
+}
+
 export function rejection(pick, rules) {
   if (!pick?.dish) return 'missing_dish'
   for (const field of ['dish', 'title', 'howto', 'notes']) {
@@ -98,7 +117,7 @@ export function rejection(pick, rules) {
   if (!safeText((pick.allergens || []).join(' '), rules)) return 'allergens'
   if (!safeText(explanation(pick.reason, rules), rules)) return 'reason'
   if (!rules.min && rules.max === Infinity) return null
-  const costs = numbers(pick.budget)
+  const costs = mealPrices(pick.budget)
   if (!costs.length) return 'price_unknown'
   if (Number.isFinite(rules.max) && /起|以上|≥/.test(pick.budget)) return 'price_open'
   if (Math.min(...costs) < rules.min || Math.max(...costs) > rules.max) return 'price_range'
@@ -125,7 +144,7 @@ export function rank(picks, p) {
   const members = p.members || []
   const hint = p.refineHint || ''
   function score(x) {
-    if (/便宜|省钱|低价/.test(hint)) return -(numbers(x.budget).at(-1) ?? 1e6)
+    if (/便宜|省钱|低价/.test(hint)) return -upperPrice(x.budget)
     const healthy = /青菜|蔬|西兰花|沙拉|清蒸|杂粮/.test(x.dish) || x.key === 'balanced'
     const healthBonus = (/健康|healthier/.test(hint) ? 10 : 0) * Number(healthy)
     const group = members.map((m) => affinity(x.dish, m))

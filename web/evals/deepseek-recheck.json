@@ -1,0 +1,113 @@
+{
+  "model": "deepseek-flash",
+  "attempts": 3,
+  "reportedTokens": 3217,
+  "rows": [
+    {
+      "kind": "agent_sample",
+      "action": "recommend",
+      "source": "deepseek",
+      "calls": 1,
+      "places": 0,
+      "elapsedMs": 2599,
+      "tokens": 1191,
+      "selected": [],
+      "executed": [],
+      "rejected": {},
+      "verified": [
+        [
+          3,
+          3
+        ]
+      ],
+      "outcome": "returned",
+      "id": "baseline",
+      "valid": 3,
+      "returned": 3,
+      "rank": null,
+      "toolExact": null,
+      "success": true,
+      "dishes": [
+        {
+          "dish": "香煎鸡腿排配时蔬",
+          "budget": "约 22 元"
+        },
+        {
+          "dish": "番茄炒蛋盖饭",
+          "budget": "约 12 元"
+        },
+        {
+          "dish": "虾仁滑蛋饭",
+          "budget": "约 18 元"
+        }
+      ],
+      "usage": [
+        {
+          "input": 687,
+          "output": 504,
+          "cached": 0,
+          "total": 1191
+        }
+      ]
+    },
+    {
+      "kind": "agent_sample",
+      "action": "recommend",
+      "source": "deepseek",
+      "calls": 2,
+      "places": 0,
+      "elapsedMs": 3960,
+      "tokens": 2026,
+      "selected": [
+        "memory",
+        "nutrition"
+      ],
+      "executed": [
+        "memory",
+        "nutrition"
+      ],
+      "rejected": {},
+      "verified": [
+        [
+          3,
+          3
+        ]
+      ],
+      "outcome": "returned",
+      "id": "planner",
+      "valid": 3,
+      "returned": 3,
+      "rank": 1,
+      "toolExact": true,
+      "success": true,
+      "dishes": [
+        {
+          "dish": "香煎牛肉南瓜沙拉",
+          "budget": "约 29 元（牛肉 18 元 + 南瓜 3 元 + 生菜番茄黄瓜 6 元 + 油醋汁 2 元）"
+        },
+        {
+          "dish": "南瓜牛肉蔬菜碗",
+          "budget": "约 28 元（南瓜 3 元 + 牛肉 18 元 + 蔬菜 5 元 + 调料 2 元）"
+        },
+        {
+          "dish": "南瓜牛肉蔬菜汤",
+          "budget": "约 26 元（南瓜 3 元 + 牛肉 15 元 + 混合蔬菜 6 元 + 调料 2 元）"
+        }
+      ],
+      "usage": [
+        {
+          "input": 532,
+          "output": 64,
+          "cached": 384,
+          "total": 596
+        },
+        {
+          "input": 784,
+          "output": 646,
+          "cached": 640,
+          "total": 1430
+        }
+      ]
+    }
+  ]
+}

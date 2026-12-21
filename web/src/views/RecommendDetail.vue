@@ -65,6 +65,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { upperPrice } from '../../shared/decision.js'
 import * as agent from '../services/agent.js'
 import { getPending, getLastReco, getProfile, getTodayContext, appendDiary } from '../services/store.js'
 
@@ -86,8 +87,8 @@ async function quickAsk(q) {
   if (loadingReply.value) return
   const last = getLastReco()
   if (q.includes('便宜') && last) {
-    const price = x => Number(x.budget?.match(/\d+(?:\.\d+)?/g)?.at(-1))
-    const cheaper = last.picks.filter(x=>price(x)<price(pick.value))
+    const price = upperPrice(pick.value.budget)
+    const cheaper = last.picks.filter(x => Number.isFinite(price) && upperPrice(x.budget) < price)
     if (cheaper.length) {
       replyData.value = {cards:cheaper}
       return

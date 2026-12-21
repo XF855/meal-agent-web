@@ -70,3 +70,15 @@ test('explicit food allergy in the note and updated range constrain local menus'
   const p = { todayContext: { personalNote: '我对海鲜过敏' }, turns: ['预算20到30元'] }
   assert.deepEqual(select(picks, p), [picks[1]])
 })
+
+test('itemized DeepSeek prices use meal totals for filtering and sorting', () => {
+  const rows = [
+    { dish: '南瓜牛肉蔬菜碗', budget: '约 28 元（南瓜 3 元 + 牛肉 18 元 + 蔬菜 5 元 + 调料 2 元）' },
+    { dish: '香煎牛肉南瓜沙拉', budget: '约 29 元（牛肉 18 元 + 南瓜 3 元 + 生菜番茄黄瓜 6 元 + 油醋汁 2 元）' },
+    { dish: '南瓜牛肉蔬菜汤', budget: '约 26 元（南瓜 3 元 + 牛肉 15 元 + 混合蔬菜 6 元 + 调料 2 元）' }
+  ]
+  const sorted = select(rows, { todayContext: { budget: '20~40 元' }, refineHint: '便宜一点' })
+  assert.deepEqual(sorted, [rows[2], rows[0], rows[1]])
+  assert.deepEqual(select(rows, { todayContext: { budget: '20~27 元' } }), [rows[2]])
+  assert.deepEqual(select([{ dish: '套餐', budget: '约 25 元（大份 42 元）' }], {todayContext:{budget:'≤ 30 元'}}), [])
+})
