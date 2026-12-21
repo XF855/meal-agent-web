@@ -54,6 +54,7 @@ export async function execute(action, p, run) {
       ...slimRecommendPayload(p),
       turns: p.turns,
       userText: p.userText,
+      photo: p.photo,
       history: p.history?.slice(-4)
     }
     if (action === 'dailyNutrition') input.task = '根据近期记录给出2至4条食物类别、份量和原因，不作医学诊断。'
@@ -83,6 +84,10 @@ export async function execute(action, p, run) {
     for (const raw of data.picks || []) {
       const pick = { ...raw }
       delete pick.mapsUrl
+      if (p.refineHint === '换一批' && p.previousPicks?.some((x) => x.dish === pick.dish)) {
+        reject('previous')
+        continue
+      }
       if (
         p.photo?.kind === 'fridge' &&
         !p.photo.items.some((i) => [pick.dish, pick.howto].join(' ').includes(i.name))
@@ -116,7 +121,7 @@ export async function execute(action, p, run) {
     return accepted
   }
   let picks = verify(result.data)
-  if (!picks.length && p.photo?.kind !== 'menu') {
+  if (!picks.length && p.photo?.kind !== 'menu' && !rejected.previous) {
     run.event('replan', 'constraints')
     const repair = await ask({
       ...input,

@@ -22,7 +22,10 @@ function writeJSON(key, val) {
   }
   try {
     localStorage.setItem(key, JSON.stringify(val))
-  } catch (e) {}
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function getProfile() {
@@ -32,24 +35,40 @@ export function setProfile(p) {
   writeJSON(K_PROFILE, p)
 }
 
-export function getDiary() {
+// Keep a single record per selection. Only eaten meals reach nutrition and memory.
+function records() {
   return readJSON(K_DIARY, [])
 }
+const pendingMeal = (d) => d.awaitingFeedback && !d.confirmed && !d.feedback
+export function getDiary() {
+  return records().filter((d) => !pendingMeal(d))
+}
+export function mealPlans() {
+  return records().filter(pendingMeal)
+}
+export const reminderDelay = 30 * 60 * 1000
+
+export function resolvePlan(id, action, feedback) {
+  const plan = mealPlans().find((d) => d.id === id)
+  if (!plan) return false
+  if (action === 'later') return updateDiary(id, { remindAt: Date.now() + reminderDelay })
+  if (action === 'skip') return deleteDiary(id)
+  if (action !== 'ate' || ![1, 2, 3, 4, 5].includes(feedback?.score)) return false
+  return updateDiary(id, { confirmed: true, awaitingFeedback: false, feedback })
+}
+
 export function appendDiary(entry) {
-  const list = getDiary()
+  const list = records()
   list.unshift(Object.assign({ id: Date.now(), createdAt: Date.now() }, entry))
-  writeJSON(K_DIARY, list)
-  return list
+  return writeJSON(K_DIARY, list)
 }
 export function updateDiary(id, patch) {
-  const list = getDiary().map((x) => (x.id === id ? Object.assign({}, x, patch) : x))
-  writeJSON(K_DIARY, list)
-  return list
+  const list = records().map((x) => (x.id === id ? Object.assign({}, x, patch) : x))
+  return writeJSON(K_DIARY, list)
 }
 export function deleteDiary(id) {
-  const list = getDiary().filter((x) => x.id !== id)
-  writeJSON(K_DIARY, list)
-  return list
+  const list = records().filter((x) => x.id !== id)
+  return writeJSON(K_DIARY, list)
 }
 
 export function getTodayContext() {
@@ -221,7 +240,7 @@ export function preferences(diary = getDiary(), settings = memorySettings(), now
   if (settings.enabled)
     for (const d of diary) {
       const fb = d.feedback
-      if (!fb) continue
+      if (!Number.isFinite(fb?.score)) continue
       const age = Math.max(0, now - d.createdAt) / 86400000
       const score =
         ((fb.score - 3) / 2 + (fb.willAgain === '愿意' ? 0.5 : fb.willAgain === '不愿意' ? -1 : 0)) *

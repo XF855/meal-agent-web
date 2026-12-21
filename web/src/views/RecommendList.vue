@@ -7,7 +7,7 @@
 
     <p ref="status" role="status" v-if="!loading && message" class="subtitle">{{ message }}</p>
     <button v-if="retryHint" class="tag" @click="load(retryHint, true)">
-      {{ retryHint === 'tastier' ? '按口味换一批' : '按健康偏好换一批' }}
+      {{ retryHint === '便宜一点' ? '找更便宜的搭配' : '找更清淡的搭配' }}
     </button>
     <div class="row" v-if="!loading && clarify==='location'">
       <button class="tag" @click="load('使用当前位置')">使用当前位置</button>
@@ -19,6 +19,7 @@
       <div class="row">
         <span class="tag active">{{ p.budget }}</span>
         <span class="tag">{{ p.time }}</span>
+        <span v-for="label in labels[p.dish]" :key="label" class="tag">{{ label }}</span>
         <span v-for="a in (p.allergens || [])" :key="a" class="tag danger-tag">含 {{ a }}</span>
       </div>
       <p class="pick-reason">{{ p.reason }}</p>
@@ -29,10 +30,10 @@
       <button v-if="!picks.length" class="btn-ghost slim" @click="$router.push('/today')">返回今日，修改条件</button>
       <div class="q-title" v-if="clarify==='budget'">在下方输入新的预算</div>
       <div v-else-if="!clarify">
-      <div class="q-title">换一批？告诉 Agent 想要什么方向</div>
-      <button class="btn-ghost slim" @click="load('healthier')">🥗 想更健康的</button>
-      <button class="btn-ghost slim" @click="load('tastier')">😋 更符合口味的</button>
-      <button class="btn-ghost slim" @click="load(null)">↻ 直接换一批</button>
+      <div class="q-title">想调整一下？</div>
+      <button class="btn-ghost slim" @click="load('吃得清淡点')">🥗 吃得清淡点</button>
+      <button class="btn-ghost slim" @click="load('便宜一点')">💰 便宜一点</button>
+      <button class="btn-ghost slim" @click="load('换一批')">↻ 换一批</button>
       </div>
       <div class="refine-input-row">
         <input
@@ -50,7 +51,8 @@
 </template>
 
 <script setup>
-import { useRefinement } from '../services/refinement.js'
+import { matchLabels } from '../../shared/decision.js'
+import { useRefinement, retainPrevious } from '../services/refinement.js'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {situation,patterns,contextualMemory,usualBudget} from '../services/patterns.js'
@@ -68,6 +70,7 @@ const nearbyUsed = ref(0)
 const refineText = ref('')
 
 const clarify = ref('')
+const labels = ref({})
 const message = ref('')
 const { status, retryHint, feedback } = useRefinement()
 let session = {pool:[],turns:[]}
@@ -99,16 +102,20 @@ async function load(hint, fresh = false) {
   if (!r) {
     if (!session.photo && todayContext.scene === '餐厅' && ![...session.turns,hint].includes('只推荐菜品')) payload.location = getSavedLocation() || await requestGeolocation()
     r = await agent.recommend(payload)
+  }
+  const retained = retainPrevious(r, picks.value, payload, fresh)
+  if (!local && !retained) {
     nearbyUsed.value = r.meta?.nearbyPlacesCount || 0
     session.pool = r.data.picks || []
     session.origin = r.source
     session.info = r.data.notice
   }
-  if (hint && !['tastier','healthier'].includes(hint)) session.turns.push(hint)
+  if (hint && !['healthier','tastier','换一批','吃得清淡点','便宜一点'].includes(hint)) session.turns.push(hint)
   picks.value = r.data.picks || []
+  labels.value = session.labels = Object.fromEntries(picks.value.map(x => [x.dish, matchLabels(x, payload)]))
   clarify.value = session.clarify = r.data.clarify || ''
   message.value = r.data.notice || ''
-  if (local && picks.value.length && session.info) message.value = session.info
+  if (local && !retained && picks.value.length && session.info) message.value = session.info
   message.value = feedback(payload, picks.value, local) + message.value
   if (remember) message.value = '已更新口味记忆。' + message.value
   loading.value = false
@@ -140,6 +147,7 @@ onMounted(() => {
   const last = getLastReco()
   if (last?.picks) {
     session = last
+    labels.value = last.labels || {}
     clarify.value = last.clarify || ''
     message.value = last.message || ''
     picks.value = last.picks

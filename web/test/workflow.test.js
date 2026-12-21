@@ -281,8 +281,22 @@ test('taste refinement uses food preferences without relaxing restrictions', () 
   const party = { members: [prefer, profile.basic] }
   for (const payload of [personal, party]) {
     const previous = select(pool, payload)
-    assert.equal(previous[0].dish, '鸡肉饭')
+    assert.deepEqual(
+      previous.map((x) => x.dish),
+      ['番茄面', '清蒸鱼', '鸡肉饭']
+    )
     const result = refine(pool, { ...payload, refineHint: 'tastier' }, previous)
-    assert.deepEqual(result.data.picks.map((x) => x.dish), ['番茄面', '清蒸鱼', '鸡肉饭'])
+    assert.deepEqual(
+      result.data.picks.map((x) => x.dish),
+      ['番茄面', '清蒸鱼', '鸡肉饭']
+    )
   }
+})
+
+test('changing batch excludes old dishes and never retries an all-repeat response', async (t) => {
+  const previousPicks = [pick('豆腐')]
+  const calls = transport(t, [{ picks: previousPicks }])
+  const result = await request({ todayContext: home, previousPicks, refineHint: '换一批' })
+  assert.equal(calls.length, 1)
+  assert.deepEqual(result.data.picks, [])
 })

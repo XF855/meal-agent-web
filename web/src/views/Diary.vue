@@ -5,6 +5,12 @@
       <p class="subtitle" style="margin:0;">{{ summary }}</p>
     </div>
 
+    <div v-for="plan in plans" :key="plan.id" class="card">
+      <div class="section-label">用餐计划 · {{ fmtTime(plan.createdAt) }}</div>
+      <div class="line">{{ plan.items[0].name }}</div>
+      <button class="tag" @click="$router.push({path:'/recommend/feedback',query:{id:plan.id}})">确认用餐 / 评价</button>
+      <button class="act danger" @click="onDelete(plan)">删除</button>
+    </div>
     <template v-for="g in groups" :key="g.day">
       <div class="day-title">{{ g.day }}</div>
       <div v-for="e in g.entries" :key="e.id" class="card">
@@ -21,7 +27,7 @@
           · {{ it.name }}（{{ it.portion }}）
         </div>
         <div v-if="e.feedback" class="fb">
-          满意度 {{ e.feedback.score }} · 饱腹感 {{ e.feedback.fullness }} · {{ e.feedback.feel }}
+          {{ [e.feedback.score && '满意度 ' + e.feedback.score, e.feedback.fullness && '饱腹感 ' + e.feedback.fullness, e.feedback.feel].filter(Boolean).join(' · ') }}
         </div>
         <div v-else-if="e.awaitingFeedback" class="fb">等待你的饭后反馈…</div>
       </div>
@@ -64,8 +70,9 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { getDiary, updateDiary, deleteDiary } from '../services/store.js'
+import { getDiary, mealPlans, updateDiary, deleteDiary } from '../services/store.js'
 
+const plans = ref([])
 const groups = ref([])
 const summary = ref('')
 const editing = ref(false)
@@ -91,10 +98,11 @@ function groupByDay(list) {
 }
 
 function refresh() {
+  plans.value = mealPlans()
   const list = getDiary()
   groups.value = groupByDay(list)
   if (!list.length) {
-    summary.value = '还没有记录，去上传第一顿饭吧。'
+    summary.value = plans.value.length ? '用餐计划确认后会计入本周记录。' : '还没有记录，去上传第一顿饭吧。'
   } else {
     const week = list.filter(x => Date.now() - x.createdAt < 7 * 86400000)
     const proteins = new Set()
@@ -124,7 +132,7 @@ function startEdit(e) {
 function cancelEdit() { editing.value = false }
 function addItem() { draft.items.push({ name: '', portion: '一份' }) }
 function setFeel(o) {
-  if (!draft.feedback) draft.feedback = { score: 4, fullness: '刚好', feel: o, willAgain: '愿意' }
+  if (!draft.feedback) draft.feedback = { feel: o }
   else draft.feedback.feel = o
 }
 function saveEdit() {

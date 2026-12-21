@@ -84,6 +84,7 @@
 </template>
 
 <script setup>
+import { addTerms } from '../services/form.js'
 import { reactive, ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { getProfile, setProfile } from '../services/store.js'
@@ -133,7 +134,7 @@ function addCustom(field) {
                  : healthDraft
   const v = (draftRef.value || '').trim()
   if (!v) return
-  if (!form[field].includes(v)) form[field].push(v)
+  addTerms(form[field], v)
   draftRef.value = ''
 }
 function removeCustom(field, v) {
@@ -141,6 +142,7 @@ function removeCustom(field, v) {
   if (idx >= 0) form[field].splice(idx, 1)
 }
 function next() {
+  for (const field of ['allergies', 'taboos', 'healthPrefs']) addCustom(field)
   if (!form.birthYear) { alert('请填写出生年份'); return }
   const p = getProfile() || {}
   p.basic = { ...form }

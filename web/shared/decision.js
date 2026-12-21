@@ -96,7 +96,7 @@ function mealPrices(label) {
   const match = String(label).match(/^\s*约?\s*(\d+(?:\.\d+)?)\s*元\s*[（(]([^()（）]+)[）)]\s*$/)
   if (match) {
     const parts = match[2].split(/[+＋]/)
-    if (parts.length > 1 && parts.every(part => /^[^\d]*\d+(?:\.\d+)?\s*元\s*$/.test(part))) {
+    if (parts.length > 1 && parts.every((part) => /^[^\d]*\d+(?:\.\d+)?\s*元\s*$/.test(part))) {
       const sum = parts.reduce((total, part) => total + numbers(part)[0], 0)
       if (Math.abs(sum - Number(match[1])) < 0.001) return [Number(match[1])]
     }
@@ -146,20 +146,37 @@ function foodPreference(dish, prefer) {
   return (matches(prefer.favorites) ? 5 : 0) - (matches(prefer.dislikes) ? 6 : 0)
 }
 
+export function lightScore(dish) {
+  if (/油炸|炸鸡|麻辣|香辣|红油|干锅|重口|烧烤/.test(dish)) return -10
+  return /清淡|清蒸|清炒|清汤|白灼|水煮蛋|凉拌|沙拉|蒸蛋|粥/.test(dish) ? 10 : 0
+}
+
+export function matchLabels(pick, payload) {
+  const labels = []
+  const dish = pick.dish
+  if (foodPreference(dish, payload.profile?.prefer || {}) > 0) labels.push('符合你的喜好')
+  const memory = payload.memory?.find((m) => m.weight > 0 && dish.includes(m.name))
+  if (memory) labels.push('口味记忆 · ' + memory.name)
+  const rules = constraints(payload)
+  if ((rules.min || Number.isFinite(rules.max)) && allowed(pick, rules)) labels.push('符合预算')
+  return labels
+}
+
 export function rank(picks, p) {
   const members = p.members || []
   const hint = p.refineHint || ''
-  const tastier = /口味|tastier/.test(hint)
+  const light = /清淡/.test(hint)
   function score(x) {
     if (/便宜|省钱|低价/.test(hint)) return -upperPrice(x.budget)
     const healthy = /青菜|蔬|西兰花|沙拉|清蒸|杂粮/.test(x.dish) || x.key === 'balanced'
+    const lightBonus = light ? lightScore(x.dish) : 0
     const healthBonus = (/健康|healthier/.test(hint) ? 10 : 0) * Number(healthy)
     const group = members.map((m) => affinity(x.dish, m))
     // Maximize the worst member's utility, with mean utility as tie breaker.
     if (group.length) {
       const mean = group.reduce((a, b) => a + b, 0) / group.length
-      const preference = tastier ? members.reduce((s, m) => s + foodPreference(x.dish, m), 0) / group.length : 0
-      return Math.min(...group) * 20 + healthBonus / 10 + mean + preference
+      const preference = members.reduce((s, m) => s + foodPreference(x.dish, m), 0) / group.length
+      return Math.min(...group) * 20 + healthBonus / 10 + lightBonus / 5 + mean + preference
     }
     const memory = (p.memory || []).reduce((s, m) => s + (x.dish.includes(m.name) ? m.weight : 0), 0)
     const wanted = [p.todayContext?.crave, p.todayContext?.personalNote, ...(p.turns || []), hint]
@@ -168,9 +185,9 @@ export function rank(picks, p) {
     const match = wanted.some((w) => x.dish.includes(w)) ? 5 : 0
     const prefer = p.profile?.prefer || {}
     const taste = match + affinity(x.dish, prefer) + memory
-    const bonus = Number(x.key === 'crave') + (tastier ? foodPreference(x.dish, prefer) : 0)
+    const bonus = Number(x.key === 'crave') + foodPreference(x.dish, prefer)
     const recent = p.recentDiary?.some((d) => d.items?.some((i) => i.name === x.dish))
-    return healthBonus + taste + bonus - (recent ? 2 : 0)
+    return lightBonus + healthBonus + taste + bonus - (recent ? 2 : 0)
   }
   return [...picks].sort((a, b) => score(b) - score(a))
 }

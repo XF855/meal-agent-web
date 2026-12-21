@@ -34,10 +34,8 @@
     <div class="card">
       <div class="section-label">继续追问</div>
       <div class="row">
-        <span class="tag" @click="quickAsk('我不想吃米饭，可以换什么？')">换掉主食</span>
-        <span class="tag" @click="quickAsk('我想更辣一点。')">更辣一点</span>
-        <span class="tag" @click="quickAsk('有没有更便宜的？')">更便宜</span>
-        <span class="tag" @click="quickAsk('这个菜怎么做？')">教我做法</span>
+        <button v-for="[label, question] in options" :key="label" class="tag" :disabled="loadingReply"
+                @click="quickAsk(question)">{{ label }}</button>
       </div>
       <div v-if="loadingReply" class="loading">{{ loadingDots }}</div>
       <div v-if="replyData" class="reply">
@@ -50,6 +48,7 @@
             <div class="mini-title">{{ c.title }}</div>
             <div class="mini-dish">{{ c.dish }}</div>
             <div class="mini-reason" v-if="c.reason">{{ c.reason }}</div>
+            <button class="tag" @click="choose(c)">改选这道 · {{ c.budget }}</button>
           </div>
         </template>
 
@@ -57,26 +56,31 @@
       </div>
     </div>
 
-    <button class="btn-primary" @click="onPick">就吃这个</button>
-    <button class="btn-ghost" @click="$router.back()">换一个</button>
+    <button v-if="pick.dish" class="btn-primary" :disabled="loadingReply || saving" @click="onPick">就吃这个 · {{ pick.dish }}</button>
+    <button class="btn-ghost" @click="$router.back()">返回其他方案</button>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { upperPrice } from '../../shared/decision.js'
+import { questions, alternatives } from '../services/detail.js'
 import * as agent from '../services/agent.js'
-import { getPending, getLastReco, getProfile, getTodayContext, appendDiary } from '../services/store.js'
+import { getPending, setPending, getLastReco, getProfile, getTodayContext, appendDiary } from '../services/store.js'
 
 const router = useRouter()
 const pick = ref({ allergens: [], swaps: [] })
 const replyData = ref(null)
-const warning = getLastReco()?.message
+const last = getLastReco()
+const warning = last?.info || (getProfile()?.basic?.allergies?.length ? '请在食用前核实配料和交叉接触风险。' : '')
+const context = {
+  profile: getProfile(), todayContext: getTodayContext(), turns: last?.turns || [], photo: last?.photo
+}
+const followUps = []
+const options = computed(() => questions(pick.value, context))
 const loadingReply = ref(false)
 const loadingDots = ref('思考中')
 let dotsTimer = null
-const followUps = []
 onUnmounted(()=>clearInterval(dotsTimer))
 
 onMounted(() => {
@@ -85,12 +89,23 @@ onMounted(() => {
 
 async function quickAsk(q) {
   if (loadingReply.value) return
-  const last = getLastReco()
-  if (q.includes('便宜') && last) {
-    const price = upperPrice(pick.value.budget)
-    const cheaper = last.picks.filter(x => Number.isFinite(price) && upperPrice(x.budget) < price)
-    if (cheaper.length) {
-      replyData.value = {cards:cheaper}
+  if (/怎么做|如何点单/.test(q) && pick.value.howto) {
+    replyData.value = { reply: pick.value.howto }
+    return
+  }
+  const payload = {
+    ...context, userText: q,
+    turns: [...context.turns, ...followUps],
+    history: [{ role: 'agent', text: [pick.value.dish, pick.value.budget].join(' ') }]
+  }
+  if (/便宜|清淡|换成|替换|换一家店/.test(q)) {
+    const cards = alternatives(last?.picks || [], pick.value, payload)
+    if (!cards.length && q === '换一家店') {
+      replyData.value = { reply: '这批方案里没有其他已核实的店铺，可返回列表换一批。' }
+      return
+    }
+    if (cards.length || context.photo?.kind === 'menu') {
+      replyData.value = cards.length ? { cards } : { reply: '菜单里没有其他能确认符合要求的菜。' }
       return
     }
   }
@@ -99,27 +114,21 @@ async function quickAsk(q) {
   loadingDots.value = '思考中'
   let n = 0
   dotsTimer = setInterval(() => { n = (n + 1) % 4; loadingDots.value = '思考中' + '.'.repeat(n) }, 400)
-  const r = await agent.chat({
-    userText: q,
-    turns:[...(last?.turns || []),...followUps],
-    profile: getProfile(),
-    todayContext: getTodayContext(),
-    history: [{ role: 'agent', text: pick.value.dish }]
-  })
-  followUps.push(q)
+  const r = await agent.chat(payload)
   clearInterval(dotsTimer)
   loadingReply.value = false
-  const d = r && r.data
-  if (!d) { replyData.value = { reply: '（无回复）' }; return }
-  // 富格式：有 cards / note / reply 任一都渲染
-  if (d.cards || d.reply || d.note) {
-    replyData.value = d
-  } else if (typeof d === 'object') {
-    // 模型返回了不认识的 JSON → 无格式显示
-    replyData.value = { reply: JSON.stringify(d, null, 2) }
-  } else {
-    replyData.value = { reply: String(d) }
-  }
+  const d = r.data || {}
+  if (d.cards?.length || d.reply) followUps.push(q)
+  const cards = d.cards?.length ? alternatives(d.cards, pick.value, payload) : []
+  replyData.value = { reply: d.reply, note: d.note, cards }
+  if (!cards.length && !d.reply && !d.note) replyData.value.reply = '没有找到符合条件的替代方案。'
+}
+
+function choose(card) {
+  pick.value = card
+  setPending('pick', card)
+  replyData.value = null
+  window.scrollTo(0, 0)
 }
 
 function guessMeal() {
@@ -131,14 +140,21 @@ function guessMeal() {
   return '夜宵'
 }
 
+const saving = ref(false)
 function onPick() {
-  appendDiary({
+  if (!pick.value.dish || saving.value) return
+  saving.value = true
+  const saved = appendDiary({
     items: [{ name: pick.value.dish, portion: '一份', method: '推荐执行' }],
-    pick: pick.value, meal: getLastReco()?.situation?.meal || guessMeal(),
-    situation: getLastReco()?.situation,
+    pick: pick.value, meal: last?.situation?.meal || guessMeal(),
+    situation: last?.situation,
     confirmed: false, awaitingFeedback: true
   })
-  router.replace('/recommend/feedback')
+  if (!saved) {
+    saving.value = false
+    return alert('保存失败，请检查浏览器存储空间。')
+  }
+  router.replace('/today')
 }
 </script>
 

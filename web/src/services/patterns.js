@@ -92,7 +92,7 @@ export function usualBudget(diary, settings, current, now = Date.now()) {
       !s?.budget ||
       s.day !== current.day ||
       d.meal !== current.meal ||
-      !d.feedback ||
+      !Number.isFinite(d.feedback?.score) ||
       d.feedback.score < 4 ||
       d.feedback.willAgain === '不愿意' ||
       now - d.createdAt > 60 * 86400000

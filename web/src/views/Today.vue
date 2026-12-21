@@ -5,6 +5,16 @@
       <div class="status-line">{{ modeLabel }} · 下一餐：{{ nextMeal }} · 今天已记录 {{ diaryToday }} 餐</div>
     </div>
 
+    <div v-if="plan" class="card">
+      <div class="q-title">{{ plan.items[0].name }}</div>
+      <p class="subtitle">{{ due ? '这餐吃得怎么样？' : '用餐计划已保存，确认吃过后才计入日记。' }}</p>
+      <div class="row">
+        <button class="tag active" @click="$router.push({ path:'/recommend/feedback', query:{id:plan.id} })">{{ due ? '吃过了，去评价' : '确认用餐' }}</button>
+        <button class="tag" @click="handlePlan('skip')">没有吃这道菜</button>
+        <button v-if="due" class="tag" @click="handlePlan('later')">稍后评价</button>
+      </div>
+    </div>
+
     <!-- 今日营养建议 -->
     <div class="card">
       <div class="q-title">今日营养建议</div>
@@ -86,14 +96,15 @@
         <span v-for="o in budgetOptions" :key="o" class="tag"
               :class="{active: budgetMode === 'preset' && ctx.budget === o}"
               @click="setBudget(o)">{{ o }}</span>
-        <span class="tag" :class="{active: budgetMode === 'custom'}" @click="budgetMode = 'custom'">自定义</span>
+        <span class="tag" :class="{active: budgetMode === 'custom'}" @click="budgetMode = 'custom'; saveBudgetCustom()">自定义</span>
       </div>
       <div v-if="budgetMode === 'custom'" class="budget-custom">
-        <input class="input budget-num" type="number" placeholder="下限" v-model="budgetMin" @change="saveBudgetCustom"/>
+        <input class="input budget-num" type="number" placeholder="下限" v-model="budgetMin" min="0" step="0.01" @input="saveBudgetCustom"/>
         <span class="budget-dash">—</span>
-        <input class="input budget-num" type="number" placeholder="上限" v-model="budgetMax" @change="saveBudgetCustom"/>
+        <input class="input budget-num" type="number" placeholder="上限" v-model="budgetMax" min="0" step="0.01" @input="saveBudgetCustom"/>
         <span class="budget-unit">元</span>
       </div>
+      <p v-if="error" ref="errorNode" role="alert" class="subtitle">{{ error }}</p>
 
       <div class="section-label">此刻特别想吃</div>
       <div class="row">
@@ -123,6 +134,7 @@
           <div class="ico">📔</div>手动添加饮食日记
         </div>
       </div>
+      <p v-if="savedMessage" role="status" class="subtitle">{{ savedMessage }}</p>
       <div class="row photo-actions">
         <label class="tag" v-for="kind in ['menu','fridge']" :key="kind">
           {{ kind === 'menu' ? '拍菜单，帮我选' : '看冰箱，做一餐' }}
@@ -165,10 +177,11 @@
 </template>
 
 <script setup>
-import { reactive, ref, onMounted } from 'vue'
+import { useBudget } from '../services/form.js'
+import { reactive, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  getProfile, getDiary, getTodayContext, setTodayContext,
+  getProfile, getDiary, mealPlans, reminderDelay, resolvePlan, getTodayContext, setTodayContext,
   deriveAgeMode, setPending,
   getSavedLocation, requestGeolocation, appendDiary,
   getCachedNutrition, setCachedNutrition
@@ -177,6 +190,26 @@ import { nutrition as summarize } from '../../shared/decision.js'
 import { recognizeMeal, dailyNutrition } from '../services/agent.js'
 
 const router = useRouter()
+const plan = ref(null)
+const due = ref(false)
+const savedMessage = ref('')
+let timer
+function refreshPlan() {
+  clearTimeout(timer)
+  const plans = mealPlans()
+  const deadline = d => d.remindAt || d.createdAt + reminderDelay
+  const now = Date.now()
+  const ready = plans.find(d => deadline(d) <= now)
+  due.value = !!ready
+  plan.value = ready || plans.find(d => !d.remindAt)
+  if (!ready && plans.length) timer = setTimeout(refreshPlan, Math.min(...plans.map(deadline)) - now + 1)
+}
+function handlePlan(action) {
+  if (!resolvePlan(plan.value.id, action)) alert('未能保存，请核对日记。')
+  refreshPlan()
+}
+onMounted(refreshPlan)
+onUnmounted(() => clearTimeout(timer))
 const ctx = reactive({
   hunger: '一般', mood: '普通', time: '20 分钟',
   scene: '餐厅', crave: '无所谓'
@@ -208,6 +241,7 @@ async function scan(event,kind) {
     message:items.length ? '请修改识别有误的内容，确认后再推荐。' : '没能看清照片，请手动补充。'}
 }
 function confirmPhoto() {
+  if (!validBudget()) return
   const items = draft.value.items.filter(i=>i.name)
   if (!items.length) return alert('请至少填写一项')
   sessionStorage.setItem('meal_photo',JSON.stringify({kind:draft.value.kind,items}))
@@ -219,9 +253,7 @@ const nutritionLoading = ref(false)
 const expanded = ref(-1)   // 当前展开的营养项索引；-1 表示全部收起
 const location = ref(null)
 const locating = ref(false)
-const budgetMode = ref('preset')
-const budgetMin = ref('')
-const budgetMax = ref('')
+const { budgetMode, budgetMin, budgetMax, error, errorNode, validBudget } = useBudget()
 const budgetOptions = ['≤ 20 元', '20~40 元', '40~80 元', '≥ 80 元']
 
 async function refreshLocation() {
@@ -307,7 +339,7 @@ function nextMealGuess() {
 }
 function modeText(m) { return ({ growth: '成长模式', adult: '成人模式', senior: '活力模式' })[m] || '成人模式' }
 
-onMounted(() => {
+function refreshDiary() {
   const diary = getDiary()
   const today = new Date()
   const key = `${today.getFullYear()}-${today.getMonth()}-${today.getDate()}`
@@ -315,20 +347,6 @@ onMounted(() => {
     const t = new Date(d.createdAt)
     return `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}` === key
   }).length
-
-  const saved = getTodayContext() || {}
-  Object.assign(ctx, saved)
-  // 兼容旧数据：外卖/食堂 → 都并入 餐厅
-  if (ctx.scene === '外卖' || ctx.scene === '食堂') ctx.scene = '餐厅'
-  personalNote.value = saved.personalNote || ''
-  budgetMode.value = saved.budgetMode || 'preset'
-  budgetMin.value = saved.budgetMin || ''
-  budgetMax.value = saved.budgetMax || ''
-  if (!ctx.budget && !budgetMode.value) ctx.budget = '20~40 元'
-
-  greeting.value = timeGreeting()
-  nextMeal.value = nextMealGuess()
-  modeLabel.value = modeText(deriveAgeMode(getProfile()))
 
   if (diary.length === 0) {
     reminder.value = '记录一顿餐食，Agent 会根据你的最近饮食给出更贴合的推荐。'
@@ -344,6 +362,22 @@ onMounted(() => {
   const cached = getCachedNutrition()
   if (cached) { nutrition.value = cached }
   else nutrition.value = summarize(diary)
+}
+
+onMounted(() => {
+  refreshDiary()
+  const saved = getTodayContext() || {}
+  Object.assign(ctx, saved)
+  // 兼容旧数据：外卖/食堂 → 都并入 餐厅
+  if (ctx.scene === '外卖' || ctx.scene === '食堂') ctx.scene = '餐厅'
+  personalNote.value = saved.personalNote || ''
+  budgetMode.value = saved.budgetMode || 'preset'
+  budgetMin.value = saved.budgetMin ?? ''
+  budgetMax.value = saved.budgetMax ?? ''
+
+  greeting.value = timeGreeting()
+  nextMeal.value = nextMealGuess()
+  modeLabel.value = modeText(deriveAgeMode(getProfile()))
 
   // 若已授权过位置，读出缓存
   location.value = getSavedLocation()
@@ -359,12 +393,14 @@ function setBudget(val) {
   saveCtx()
 }
 function saveBudgetCustom() {
+  if (error.value) return
   const min = String(budgetMin.value).trim()
   const max = String(budgetMax.value).trim()
   ctx.budget = (min && max) ? `${min}~${max} 元` : (min ? `≥ ${min} 元` : (max ? `≤ ${max} 元` : ''))
   saveCtx()
 }
 function saveCtx() {
+  if (error.value) return
   setTodayContext({ ...ctx, personalNote: personalNote.value, budget: ctx.budget, budgetMode: budgetMode.value, budgetMin: budgetMin.value, budgetMax: budgetMax.value })
 }
 function saveNote() {
@@ -373,10 +409,13 @@ function saveNote() {
 function saveManualEntry() {
   const text = manualText.value.trim()
   if (!text) { alert('请输入吃了什么'); return }
-  appendDiary({
+  const saved = appendDiary({
     items: [{ name: text, portion: '一份', method: '手动输入' }],
-    meal: guessMeal(), confirmed: false, awaitingFeedback: false
+    meal: guessMeal(), confirmed: true, awaitingFeedback: false
   })
+  if (!saved) return alert('未能保存，请检查浏览器存储空间。')
+  savedMessage.value = '已记录「' + text + '」'
+  refreshDiary()
   manualText.value = ''
   showManualEntry.value = false
 }
@@ -389,6 +428,7 @@ function guessMeal() {
   return '夜宵'
 }
 function goRecommend() {
+  if (!validBudget()) return
   saveCtx()
   sessionStorage.setItem('meal_force_refresh', '1')
   router.push('/recommend')

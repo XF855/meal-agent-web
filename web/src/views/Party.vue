@@ -72,14 +72,15 @@
         <span v-for="o in budgetOptions" :key="o" class="tag"
               :class="{active: budgetMode === 'preset' && party.budget === o}"
               @click="setBudget(o)">{{ o }}</span>
-        <span class="tag" :class="{active: budgetMode === 'custom'}" @click="budgetMode = 'custom'">自定义</span>
+        <span class="tag" :class="{active: budgetMode === 'custom'}" @click="budgetMode = 'custom'; saveBudgetCustom()">自定义</span>
       </div>
       <div v-if="budgetMode === 'custom'" class="budget-custom">
-        <input class="input budget-num" type="number" placeholder="下限" v-model="budgetMin" @change="saveBudgetCustom"/>
+        <input class="input budget-num" type="number" placeholder="下限" v-model="budgetMin" min="0" step="0.01" @input="saveBudgetCustom"/>
         <span class="budget-dash">—</span>
-        <input class="input budget-num" type="number" placeholder="上限" v-model="budgetMax" @change="saveBudgetCustom"/>
+        <input class="input budget-num" type="number" placeholder="上限" v-model="budgetMax" min="0" step="0.01" @input="saveBudgetCustom"/>
         <span class="budget-unit">元/人</span>
       </div>
+      <p v-if="error" ref="errorNode" role="alert" class="subtitle">{{ error }}</p>
     </div>
 
     <button class="btn-primary" :disabled="running" @click="generate()">
@@ -88,7 +89,7 @@
 
     <p ref="status" role="status" class="subtitle" v-if="message">{{ message }}</p>
     <button v-if="retryHint" class="tag" @click="generate(retryHint, true)">
-      {{ retryHint === 'tastier' ? '按口味换一批' : '按健康偏好换一批' }}
+      {{ retryHint === '便宜一点' ? '找更便宜的搭配' : '找更清淡的搭配' }}
     </button>
     <p class="places-note" v-if="nearbyUsed > 0">· 结合了附近 {{ nearbyUsed }} 家好评餐厅</p>
 
@@ -104,10 +105,10 @@
     </div>
 
     <div v-if="picks.length" class="card refine">
-      <div class="q-title">换一批？告诉 Agent 想要什么方向</div>
-      <button class="btn-ghost slim" @click="generate('healthier')">🥗 想更健康的</button>
-      <button class="btn-ghost slim" @click="generate('tastier')">😋 更符合口味的</button>
-      <button class="btn-ghost slim" @click="generate(null)">↻ 直接换一批</button>
+      <div class="q-title">想调整一下？</div>
+      <button class="btn-ghost slim" @click="generate('吃得清淡点')">🥗 吃得清淡点</button>
+      <button class="btn-ghost slim" @click="generate('便宜一点')">💰 便宜一点</button>
+      <button class="btn-ghost slim" @click="generate('换一批')">↻ 换一批</button>
       <div class="refine-input-row">
         <input
           v-model="refineText"
@@ -123,7 +124,8 @@
 </template>
 
 <script setup>
-import { useRefinement } from '../services/refinement.js'
+import { useBudget, addTerms } from '../services/form.js'
+import { useRefinement, retainPrevious } from '../services/refinement.js'
 import { reactive, ref, onMounted } from 'vue'
 import { getProfile, decodeProfileText, getSavedLocation, requestGeolocation } from '../services/store.js'
 import { party as callParty, refine } from '../services/agent.js'
@@ -143,9 +145,7 @@ let turns = []
 const running = ref(false)
 const nearbyUsed = ref(0)
 const refineText = ref('')
-const budgetMode = ref('preset')
-const budgetMin = ref('')
-const budgetMax = ref('')
+const { budgetMode, budgetMin, budgetMax, error, errorNode, validBudget } = useBudget()
 const budgetOptions = ['≤ 40 元', '40~80 元', '80~150 元', '≥ 150 元']
 
 let meProfile = null
@@ -185,19 +185,20 @@ function setBudget(val) {
   party.budget = val
 }
 function saveBudgetCustom() {
+  if (error.value) return
   const min = String(budgetMin.value).trim()
   const max = String(budgetMax.value).trim()
   party.budget = (min && max) ? `${min}~${max} 元` : (min ? `≥ ${min} 元` : (max ? `≤ ${max} 元` : ''))
 }
 function addMember() { members.value.push(newMember({ name: nextFriendName() })) }
 function removeMember(idx) { members.value.splice(idx, 1) }
-function addTag(m, field, v) { if (!m[field].includes(v)) m[field].push(v) }
+function addTag(m, field, v) { addTerms(m[field], v) }
 function removeTag(m, field, v) {
   const i = m[field].indexOf(v); if (i >= 0) m[field].splice(i, 1)
 }
 function pushDraft(m, field, key) {
   const v = (m[key] || '').trim(); if (!v) return
-  if (!m[field].includes(v)) m[field].push(v)
+  addTerms(m[field], v)
   m[key] = ''
 }
 function importFor(m) {
@@ -216,7 +217,11 @@ function importFor(m) {
 }
 
 async function generate(refineHint, fresh = false) {
-  if (running.value) return
+  if (running.value || !validBudget()) return
+  for (const m of members.value) {
+    pushDraft(m, 'allergies', '_allergyDraft')
+    pushDraft(m, 'taboos', '_tabooDraft')
+  }
   retryHint.value = ''
   if (refineHint === undefined) turns = []
   message.value = ''
@@ -240,11 +245,12 @@ async function generate(refineHint, fresh = false) {
   const r = local || await callParty(payload)
   running.value = false
   if (r && r.ok) {
+    const retained = retainPrevious(r, previous, payload, fresh)
     message.value = r.data.notice || ''
-    if (refineHint && !['healthier','tastier'].includes(refineHint)) turns.push(refineHint)
+    if (refineHint && !['healthier','tastier','换一批','吃得清淡点','便宜一点'].includes(refineHint)) turns.push(refineHint)
     picks.value = r.data.picks || []
     message.value = feedback(payload, picks.value, local) + message.value
-    if (!local) nearbyUsed.value = r.meta?.nearbyPlacesCount || 0
+    if (!local && !retained) nearbyUsed.value = r.meta?.nearbyPlacesCount || 0
   } else {
     alert('生成失败，请稍后再试')
   }
