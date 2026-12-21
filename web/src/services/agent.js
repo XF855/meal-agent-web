@@ -41,7 +41,8 @@ export function refine(pool, p, previous = []) {
   const candidates = menu ? menuRows(p.photo.items) : pool
   let valid = select(candidates, p)
   if (hint === '换一批') valid = valid.filter((x) => !previous.some((y) => y.dish === x.dish))
-  if (!valid.length && !menu && hint === '换一批') return
+  // Ask for fresh candidates only when the reusable pool is exhausted.
+  if (!valid.length && !menu) return
   const picks = valid.slice(0, 3)
   const message =
     !picks.length && menu && hint === '换一批' ? '菜单里没有其他符合条件的菜了。' : notice(p, picks.length)

@@ -20,9 +20,18 @@ const imageTasks = {
 
 export async function execute(action, p, run) {
   const fallback = () => ({ ok: true, source: 'mock', data: localResult(action, p) })
-  if (process.env.AGENT_MODE === 'local' || !(process.env.OPENAI_API_KEY || process.env.DEEPSEEK_API_KEY))
+  if (process.env.AGENT_MODE === 'local') return fallback()
+  if (!(process.env.OPENAI_API_KEY || process.env.DEEPSEEK_API_KEY?.trim())) {
+    run.event('skip', 'no_provider_key')
     return fallback()
-  const ask = (input, key = action, opts = {}) => callAI(input, key, { ...opts, run })
+  }
+  const ask = async (input, key = action, opts = {}) => {
+    const result = await callAI(input, key, { ...opts, run })
+    if (result.source && process.env.VERCEL === '1') {
+      console.info(JSON.stringify({ action, task: key, source: result.source }))
+    }
+    return result
+  }
   if (action === 'recognizeMeal') {
     if (!p.imageDataUrl) return fallback()
     const result = await ask({ task: imageTasks[p.kind] || imageTasks.meal }, action, {
@@ -43,7 +52,10 @@ export async function execute(action, p, run) {
     return { ok: true, ...result }
   }
 
-  if (!run.canRecommend) return fallback()
+  if (!run.canRecommend) {
+    run.event('skip', 'budget')
+    return fallback()
+  }
   const group = action === 'party'
   const ctx = group ? p.party : p.todayContext
   const loc = p.location
@@ -146,6 +158,7 @@ export async function execute(action, p, run) {
       picks = verify(result.data)
     }
   }
+  if (!picks.length) run.event('filtered', result.source)
   const message = [
     notice(p, picks.length),
     tools.includes('nearby') && !places.length ? '没有查到附近餐厅，仅供选菜参考。' : '',

@@ -252,11 +252,13 @@ async function callDeepSeek(userJson, schemaKey, opts) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + process.env.DEEPSEEK_API_KEY
+      Authorization: 'Bearer ' + process.env.DEEPSEEK_API_KEY.trim()
     },
     signal: AbortSignal.timeout(opts.timeoutMs),
     body: JSON.stringify({
-      model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
+      model: opts.imageDataUrl
+        ? process.env.DEEPSEEK_VISION_MODEL?.trim() || 'deepseek-v4-flash-vision-exp'
+        : process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-flash',
       thinking: { type: 'disabled' },
       temperature: opts.temperature ?? 0,
       max_tokens: MAX_TOKENS[schemaKey],
@@ -302,16 +304,24 @@ export async function callAI(userJson, schemaKey, opts = {}) {
   const providers = []
   if (
     provider === 'deepseek' &&
-    process.env.DEEPSEEK_API_KEY &&
+    process.env.DEEPSEEK_API_KEY?.trim() &&
     !(opts.imageDataUrl && process.env.VISION_PROVIDER === 'openai' && process.env.OPENAI_API_KEY)
   ) {
     providers.push(['deepseek', callDeepSeek])
   }
   if (process.env.OPENAI_API_KEY) providers.push(['openai', callOpenAI])
 
+  if (provider === 'deepseek' && !process.env.DEEPSEEK_API_KEY?.trim())
+    opts.run.event('skip', 'deepseek_no_key')
+  if (JSON.stringify(userJson).length > 12000) {
+    opts.run.event('skip', 'input_limit')
+    return {}
+  }
   for (const [source, call] of providers) {
-    if (JSON.stringify(userJson).length > 12000) break
-    if (!opts.run.reserve(source, schemaKey, MAX_TOKENS[schemaKey])) break
+    if (!opts.run.reserve(source, schemaKey, MAX_TOKENS[schemaKey])) {
+      opts.run.event('skip', 'budget_or_deadline')
+      break
+    }
     try {
       const data = await call(userJson, schemaKey, {
         ...opts,
@@ -326,7 +336,15 @@ export async function callAI(userJson, schemaKey, opts = {}) {
       }
       return { source, data }
     } catch (error) {
-      opts.run.event('failed', source)
+      const code =
+        /^(?:(?:deepseek|openai)_(?:http_\d{3}|incomplete|invalid_schema|invalid_json|no_json)|empty_result|invalid_plan)$/.test(
+          error.message
+        )
+          ? error.message
+          : error.name === 'TimeoutError'
+            ? 'timeout'
+            : 'request_error'
+      opts.run.event('failed', source, code)
       if (schemaKey === 'plan') break
     }
   }

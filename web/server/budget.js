@@ -62,6 +62,8 @@ export function createRun(action, client, complex) {
       used += u?.total_tokens || 0
     },
     finish() {
+      const issues = events.filter(([event]) => ['skip', 'failed', 'filtered'].includes(event))
+      if (issues.length) console.warn(JSON.stringify({ action, issues }))
       if (process.env.AGENT_TRACE === '1')
         console.info(JSON.stringify({ action, events, calls, places, used, elapsedMs: Date.now() - start }))
     }

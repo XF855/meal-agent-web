@@ -76,11 +76,30 @@ export function safeText(text, rules) {
   )
 }
 
+// Only ignore explicit exclusion phrases in explanatory prose. Never strip
+// ingredients from dish names, instructions, swaps or allergen declarations.
+function explanation(text, rules) {
+  let value = text || ''
+  for (const word of rules.avoid) {
+    for (const prefix of ['避开了', '避开', '不含', '排除了', '没有使用']) {
+      value = value.replaceAll(prefix + word, '')
+    }
+  }
+  return value
+}
+
 export function allowed(pick, rules) {
   if (
     !pick?.dish ||
     !safeText(
-      [pick.dish, pick.title, pick.howto, pick.notes, pick.reason, ...(pick.allergens || [])].join(' '),
+      [
+        pick.dish,
+        pick.title,
+        pick.howto,
+        pick.notes,
+        explanation(pick.reason, rules),
+        ...(pick.allergens || [])
+      ].join(' '),
       rules
     )
   )

@@ -239,3 +239,33 @@ test('trace opt-in logs counts without ingredients, locations or provider keys',
     delete process.env.AGENT_TRACE
   }
 })
+
+test('a tighter budget with no remaining candidates requests fresh suggestions except for a fixed menu', () => {
+  const pool = [pick('牛肉面', '28元')]
+  const p = { refineHint: '预算20元' }
+  assert.equal(refine(pool, p), undefined)
+  const photo = { kind: 'menu', items: [{ name: '牛肉面', portion: '28元' }] }
+  assert.deepEqual(refine(pool, { ...p, photo }).data.picks, [])
+})
+
+test('explanation about exclusions does not reject a dish or override ingredients', () => {
+  const p = { todayContext: { personalNote: '不要鸡肉' } }
+  const good = { ...pick('番茄饭'), reason: '避开了鸡肉' }
+  assert.deepEqual(
+    select([good, { ...good, dish: '鸡肉饭' }, { ...good, dish: '汤', allergens: ['鸡肉'] }], p),
+    [good]
+  )
+})
+
+test('failure logs show provider status without personal data or secrets', async (t) => {
+  process.env.AI_PROVIDER = 'deepseek'
+  process.env.DEEPSEEK_API_KEY = 'fake-private-key'
+  delete process.env.OPENAI_API_KEY
+  const log = t.mock.method(console, 'warn', () => {})
+  t.mock.method(globalThis, 'fetch', async () => new Response('sensitive', { status: 401 }))
+  const r = await request({ profile })
+  const msg = log.mock.calls[0].arguments[0]
+  assert.match(msg, /deepseek_http_401/)
+  assert.doesNotMatch(msg, /花生|fake-private-key|sensitive/)
+  assert.doesNotMatch(JSON.stringify(r), /deepseek_http/)
+})

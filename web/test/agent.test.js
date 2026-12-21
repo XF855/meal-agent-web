@@ -33,6 +33,8 @@ beforeEach(() => {
   delete process.env.AI_PROVIDER
   delete process.env.DEEPSEEK_API_KEY
   delete process.env.DEEPSEEK_MODEL
+  delete process.env.DEEPSEEK_VISION_MODEL
+  delete process.env.VISION_PROVIDER
   process.env.OPENAI_API_KEY = 'test-only'
 })
 
@@ -97,7 +99,7 @@ for (const [action, data] of Object.entries(deepSeekExamples)) {
     assert.equal(url, 'https://api.deepseek.com/chat/completions')
     assert.equal(options.headers.Authorization, 'Bearer test-deepseek')
     const body = JSON.parse(options.body)
-    assert.equal(body.model, 'deepseek-flash')
+    assert.equal(body.model, action === 'recognizeMeal' ? 'deepseek-v4-flash-vision-exp' : 'deepseek-flash')
     assert.equal(body.thinking.type, 'disabled')
     assert.equal(body.response_format.type, 'json_object')
     if (action === 'recognizeMeal') {

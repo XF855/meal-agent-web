@@ -290,7 +290,8 @@ MEAL1:eyJ2IjoxLCJleHBvcnRlZEF0IjoxNzIwMDAsInByb2ZpbGUiOnsiYmFzaWMiOns...
 |------|----------|--------|------|
 | `AI_PROVIDER` | 可选 | `deepseek` | 设为 `openai` 时只使用 OpenAI |
 | `DEEPSEEK_API_KEY` | 使用 DeepSeek 时必填 | — | DeepSeek 官方密钥 |
-| `DEEPSEEK_MODEL` | 可选 | `deepseek-flash` | 默认关闭思考模式，拍照识别需要支持图片的模型 |
+| `DEEPSEEK_MODEL` | 可选 | `deepseek-flash` | 文字推荐，默认关闭思考模式 |
+| `DEEPSEEK_VISION_MODEL` | 可选 | `deepseek-v4-flash-vision-exp` | DeepSeek 图片识别，需账号支持该实验模型 |
 | `OPENAI_API_KEY` | 可选 | — | OpenAI 主用或备用密钥 |
 | `OPENAI_MODEL` | 可选 | `gpt-4.1-mini` | 需支持图片、结构化输出及 temperature |
 | `GOOGLE_PLACES_API_KEY` | 可选 | — | 启用附近餐厅推荐 |
@@ -309,3 +310,7 @@ MEAL1:eyJ2IjoxLCJleHBvcnRlZEF0IjoxNzIwMDAsInByb2ZpbGUiOnsiYmFzaWMiOns...
 | AGENT_TRACE | 0 | 设为 1 在服务端记录步骤、耗时、调用次数与供应商返回的用量，不记录原始内容 |
 
 单个任务最多查一次地图。限额保存在进程内，冷启动重置，多实例不共享。共享出口的用户可能共用额度。生产全站硬预算需要共享计数器和服务商配额。图片计费、输入长度和模型单价会影响实际成本。
+
+### 9.3 推荐异常排查
+
+在 Vercel 项目的 Logs 中筛选 /api/agent。失败日志仅记录动作和分类，不含请求内容。deepseek_http_401 表示鉴权失败，402 表示余额不足，429 表示限流。deepseek_invalid_schema 表示返回结构不符合要求。no_provider_key 表示服务端未读到密钥。budget 表示达到服务端限额。filtered 表示拿到了候选，但没有方案通过校验。检查 Production 环境变量后重新部署。打开今日页和已有候选的本地调整不会自动请求模型。
