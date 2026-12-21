@@ -1,22 +1,5 @@
 // Vercel Serverless Function: /api/agent
-// 环境变量：
-//   ANTHROPIC_API_KEY        必填，Claude 密钥
-//   ANTHROPIC_MODEL          可选，默认 claude-opus-4-7
-//   ANTHROPIC_BASE_URL       可选，第三方代理（如 eazo）用这个替换官方地址
-//   ANTHROPIC_AUTH_STYLE     可选，'x-api-key'（默认，官方）或 'bearer'（多数代理）
-//   GOOGLE_PLACES_API_KEY    可选，启用后 recommend 会在场景=餐厅时拉附近店家
-// 未配置 KEY 时自动降级为 Mock，前端行为不受影响
-
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-opus-4-7'
-const AUTH_STYLE = (process.env.ANTHROPIC_AUTH_STYLE || 'x-api-key').toLowerCase()
-
-function buildUrl() {
-  const base = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/+$/, '')
-  if (/\/v1$/.test(base)) return base + '/messages'
-  if (/\/messages$/.test(base)) return base
-  return base + '/v1/messages'
-}
-const ANTHROPIC_URL = buildUrl()
+const MODEL = process.env.OPENAI_MODEL || 'gpt-4.1-mini'
 
 const SYSTEM_PROMPT = `你是饮食决策助手，帮用户 1 分钟内决定下一餐。
 
@@ -61,18 +44,20 @@ const MOCK = {
   chat: { reply: '（Mock 回复）已按你的要求调整。接入真实 Key 后会得到具体分析。' }
 }
 
-// 各 action 的 JSON Schema：通过 Anthropic tool_use 强制模型按 schema 输出
+// 各 action 的 JSON Schema：通过 OpenAI Structured Outputs 强制模型按 schema 输出
 const SCHEMAS = {
   recognizeMeal: {
     name: 'submit_recognition',
     description: '提交照片中识别到的菜品列表（只列你相当确定的项）',
-    input_schema: {
+    schema: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         items: {
           type: 'array',
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               name: { type: 'string' },
               portion: { type: 'string' }
@@ -87,13 +72,15 @@ const SCHEMAS = {
   recommend: {
     name: 'submit_picks',
     description: '提交三张推荐卡片：balanced/crave/easy',
-    input_schema: {
+    schema: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         picks: {
           type: 'array',
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               key:       { type: 'string', enum: ['balanced', 'crave', 'easy'] },
               title:     { type: 'string' },
@@ -101,12 +88,12 @@ const SCHEMAS = {
               reason:    { type: 'string' },
               budget:    { type: 'string' },
               time:      { type: 'string' },
-              allergens: { type: 'array', items: { type: 'string' } },
-              swaps:     { type: 'array', items: { type: 'string' } },
-              howto:     { type: 'string' },
-              placeId:   { type: 'string' }
+              allergens: { type: ['array', 'null'], items: { type: 'string' } },
+              swaps:     { type: ['array', 'null'], items: { type: 'string' } },
+              howto:     { type: ['string', 'null'] },
+              placeId:   { type: ['string', 'null'] }
             },
-            required: ['key', 'title', 'dish', 'reason', 'budget', 'time']
+            required: ['key', 'title', 'dish', 'reason', 'budget', 'time', 'allergens', 'swaps', 'howto', 'placeId']
           }
         }
       },
@@ -116,13 +103,15 @@ const SCHEMAS = {
   dailyNutrition: {
     name: 'submit_nutrition',
     description: '提交今日需要补充或减少的食物类别',
-    input_schema: {
+    schema: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         items: {
           type: 'array',
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               name:    { type: 'string' },
               portion: { type: 'string' },
@@ -131,31 +120,33 @@ const SCHEMAS = {
             required: ['name', 'portion', 'why']
           }
         },
-        summary: { type: 'string' }
+        summary: { type: ['string', 'null'] }
       },
-      required: ['items']
+      required: ['items', 'summary']
     }
   },
   party: {
     name: 'submit_party_picks',
     description: '提交三张聚餐方案：all/fun/easy',
-    input_schema: {
+    schema: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         picks: {
           type: 'array',
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               key:    { type: 'string', enum: ['all', 'fun', 'easy'] },
               title:  { type: 'string' },
               dish:   { type: 'string' },
               reason: { type: 'string' },
               budget: { type: 'string' },
-              notes:  { type: 'string' },
-              placeId: { type: 'string' }
+              notes:  { type: ['string', 'null'] },
+              placeId: { type: ['string', 'null'] }
             },
-            required: ['key', 'title', 'dish', 'reason', 'budget']
+            required: ['key', 'title', 'dish', 'reason', 'budget', 'notes', 'placeId']
           }
         }
       },
@@ -165,14 +156,16 @@ const SCHEMAS = {
   chat: {
     name: 'submit_reply',
     description: '如果只是纯文本回复用 reply 字段；如果在追问我希望你给出微调后的新推荐卡，用 cards[] + note 字段',
-    input_schema: {
+    schema: {
       type: 'object',
+      additionalProperties: false,
       properties: {
-        reply: { type: 'string' },
+        reply: { type: ['string', 'null'] },
         cards: {
-          type: 'array',
+          type: ['array', 'null'],
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               title:  { type: 'string' },
               dish:   { type: 'string' },
@@ -181,9 +174,9 @@ const SCHEMAS = {
             required: ['title', 'dish', 'reason']
           }
         },
-        note: { type: 'string' }
+        note: { type: ['string', 'null'] }
       },
-      required: []
+      required: ['reply', 'cards', 'note']
     }
   }
 }
@@ -191,129 +184,49 @@ const SCHEMAS = {
 // 各 action 的 token 上限：越大越慢，越小越可能被截断
 const MAX_TOKENS = {
   recognizeMeal: 400,
-  recommend:     250,
+  recommend:     1500,
   dailyNutrition: 500,
   party:         900,
-  chat:          400
+  chat:          900
 }
 
-async function callClaude(userJson, schemaKey, opts) {
-  const key = process.env.ANTHROPIC_API_KEY
+async function callOpenAI(userJson, schemaKey, opts = {}) {
+  const key = process.env.OPENAI_API_KEY
   if (!key) return null
-  const tool = SCHEMAS[schemaKey]
-  if (!tool) throw new Error('unknown_schema: ' + schemaKey)
-
-  const userContent = []
-  if (opts && opts.imageDataUrl) {
-    const m = String(opts.imageDataUrl).match(/^data:(image\/[a-zA-Z]+);base64,(.+)$/)
-    if (m) {
-      userContent.push({
-        type: 'image',
-        source: { type: 'base64', media_type: m[1], data: m[2] }
-      })
+  const format = SCHEMAS[schemaKey]
+  const content = [{ type: 'input_text', text: JSON.stringify(userJson) }]
+  if (opts.imageDataUrl) {
+    if (!/^data:image\/(jpeg|png|webp|gif);base64,[a-z0-9+/]+=*$/i.test(opts.imageDataUrl)) {
+      throw new Error('invalid_image')
     }
+    content.push({ type: 'input_image', image_url: opts.imageDataUrl })
   }
-  userContent.push({
-    type: 'text',
-    text: `提交结果。数据：${JSON.stringify(userJson)}`
-  })
 
-  const body = {
-    model: MODEL,
-    max_tokens: MAX_TOKENS[schemaKey] || 900,
-    temperature: (opts && opts.temperature != null) ? opts.temperature : 0,
-    system: SYSTEM_PROMPT,
-    tools: [tool],
-    tool_choice: { type: 'tool', name: tool.name },
-    messages: [{ role: 'user', content: userContent }]
-  }
-  const headers = {
-    'content-type': 'application/json',
-    'anthropic-version': '2023-06-01'
-  }
-  if (AUTH_STYLE === 'bearer') headers['authorization'] = 'Bearer ' + key
-  else headers['x-api-key'] = key
-
-  // 硬超时：留 2s 给 JSON 解析和 Vercel 网关响应（maxDuration=60s）
-  const abort = new AbortController()
-  const timeoutMs = (opts && opts.timeoutMs) || 58000
-  const to = setTimeout(() => abort.abort('claude_timeout'), timeoutMs)
-
-  const t0 = Date.now()
-  let res
-  try {
-    res = await fetch(ANTHROPIC_URL, {
-      method: 'POST', headers, body: JSON.stringify(body),
-      signal: abort.signal
+  const response = await fetch('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + key
+    },
+    signal: AbortSignal.timeout(opts.timeoutMs || 58000),
+    body: JSON.stringify({
+      model: MODEL,
+      store: false,
+      max_output_tokens: MAX_TOKENS[schemaKey],
+      temperature: opts.temperature ?? 0,
+      instructions: SYSTEM_PROMPT + '\n' + format.description + '。不适用的可空字段填 null。',
+      input: [{ role: 'user', content }],
+      text: { format: { type: 'json_schema', strict: true, ...format } }
     })
-  } catch (e) {
-    clearTimeout(to)
-    const elapsed = Date.now() - t0
-    if (e && (e.name === 'AbortError' || String(e).includes('claude_timeout'))) {
-      throw new Error('claude_timeout (' + elapsed + 'ms, model=' + MODEL + ')')
-    }
-    throw new Error('claude_network (' + elapsed + 'ms) ' + (e && e.message || e))
-  }
-  clearTimeout(to)
-  const elapsed = Date.now() - t0
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error('claude_http_' + res.status + ' (' + elapsed + 'ms) ' + text.slice(0, 200))
-  }
-  const rawBody = await res.text()
-  let data
-  try {
-    data = JSON.parse(rawBody)
-  } catch (e) {
-    throw new Error('upstream_not_json (' + elapsed + 'ms) head=' + rawBody.slice(0, 200))
-  }
-
-  const stop = data && data.stop_reason
-  const blocks = (data && data.content) || []
-  const toolUse = blocks.find(b => b && b.type === 'tool_use')
-  const textBlock = blocks.find(b => b && b.type === 'text')
-  const textLen = (textBlock && textBlock.text && textBlock.text.length) || 0
-  console.log('[claude] model=%s elapsed=%dms stop=%s tool=%s textLen=%d',
-    MODEL, elapsed, stop, !!toolUse, textLen)
-
-  if (toolUse && toolUse.input && typeof toolUse.input === 'object') {
-    return toolUse.input
-  }
-  // 没有 tool_use（少数代理不支持 tools 时）→ 退回到抽 JSON 逻辑
-  const text = (textBlock && textBlock.text) || ''
-  const raw = extractJsonBlock(text)
-  if (!raw) throw new Error('claude_no_tool_no_json (' + elapsed + 'ms, stop=' + stop + ') head=' + text.slice(0, 300))
-  try {
-    return JSON.parse(raw)
-  } catch (e1) {
-    const repaired = repairJson(raw)
-    try { return JSON.parse(repaired) }
-    catch (e2) {
-      throw new Error('claude_bad_json: ' + e2.message + ' | head=' + raw.slice(0, 200))
-    }
-  }
-}
-
-// 从模型输出里抓 JSON：优先识别 ```json ... ``` 围栏；否则取第一个 { 到最后一个 } 之间
-function extractJsonBlock(text) {
-  if (!text) return null
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  if (fence && fence[1]) return fence[1].trim()
-  const first = text.indexOf('{')
-  const last = text.lastIndexOf('}')
-  if (first < 0 || last <= first) return null
-  return text.slice(first, last + 1)
-}
-
-// 常见 LLM JSON 瑕疵：尾随逗号、中文引号、Python True/False/None
-function repairJson(s) {
-  return s
-    .replace(/,\s*([}\]])/g, '$1')
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'")
-    .replace(/\bTrue\b/g, 'true')
-    .replace(/\bFalse\b/g, 'false')
-    .replace(/\bNone\b/g, 'null')
+  })
+  if (!response.ok) throw new Error('openai_http_' + response.status)
+  const result = await response.json()
+  if (result.status !== 'completed') throw new Error('openai_incomplete')
+  const message = result.output?.find(item => item.type === 'message')
+  const output = message?.content?.find(part => part.type === 'output_text')
+  if (!output) throw new Error('openai_no_json')
+  // 前端约定可选字段缺省，去掉严格模式下的 null。
+  return JSON.parse(output.text, (_, value) => value === null ? undefined : value)
 }
 
 export default async function handler(req, res) {
@@ -331,7 +244,7 @@ export default async function handler(req, res) {
       const { imageDataUrl, ...ctx } = payload || {}
       if (!imageDataUrl) return res.status(200).json({ ok: true, source: 'mock', data: MOCK.recognizeMeal })
       try {
-        const data = await callClaude(
+        const data = await callOpenAI(
           Object.assign({
             task: '识别照片中的菜品，只输出菜名和大致份量。不要输出可信度、不要输出提问。若不确定，宁可少列几项。',
             ...ctx
@@ -340,9 +253,9 @@ export default async function handler(req, res) {
           { imageDataUrl }
         )
         if (data && Array.isArray(data.items) && data.items.length) {
-          return res.status(200).json({ ok: true, source: 'claude', data })
+          return res.status(200).json({ ok: true, source: 'openai', data })
         }
-      } catch (e) { console.error('recognizeMeal claude error:', e.message) }
+      } catch (e) { console.error('recognizeMeal openai error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.recognizeMeal })
     }
 
@@ -373,15 +286,15 @@ export default async function handler(req, res) {
         console.log('[recommend] skipping places (scene not restaurant/canteen or no location)')
       }
       try {
-        const data = await callClaude(enriched, 'recommend', { temperature: 0.5 })
+        const data = await callOpenAI(enriched, 'recommend', { temperature: 0.5 })
         if (data && Array.isArray(data.picks)) {
           // 把每张推荐卡匹配到对应餐厅的 Google Maps 链接
           for (const pick of data.picks) {
-            // 优先用 Claude 直接返回的 placeId
+            // 优先用 OpenAI 直接返回的 placeId
             if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
               const mp = placesForMatching.find(p => p.placeId === pick.placeId)
               pick.mapsUrl = makeMapsUrl(pick.placeId, mp ? mp.name : null, mp ? mp.lat : null, mp ? mp.lng : null, mp ? mp.googleMapsUri : null)
-              console.log('[maps] Claude returned placeId:', pick.placeId)
+              console.log('[maps] OpenAI returned placeId:', pick.placeId)
               continue
             }
             // fallback: 文本匹配
@@ -430,26 +343,26 @@ export default async function handler(req, res) {
             mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng, p.googleMapsUri) : null
           })).filter(l => l.mapsUrl)
           return res.status(200).json({
-            ok: true, source: 'claude', data,
+            ok: true, source: 'openai', data,
             meta: { nearbyPlacesCount: (enriched.nearbyPlaces || []).length, nearbyLinks }
           })
         }
-      } catch (e) { console.error('recommend claude error:', e.message) }
+      } catch (e) { console.error('recommend openai error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.recommend })
     }
 
     if (action === 'dailyNutrition') {
       try {
-        const data = await callClaude(
+        const data = await callOpenAI(
           Object.assign({
             task: '基于用户画像和最近餐食，指出今天需要补充或减少哪几类营养/食物，2~4 条即可，每条给出份量和一句原因。避免使用医疗诊断口吻。'
           }, payload || {}),
           'dailyNutrition'
         )
         if (data && Array.isArray(data.items)) {
-          return res.status(200).json({ ok: true, source: 'claude', data })
+          return res.status(200).json({ ok: true, source: 'openai', data })
         }
-      } catch (e) { console.error('dailyNutrition claude error:', e.message) }
+      } catch (e) { console.error('dailyNutrition openai error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.dailyNutrition })
     }
 
@@ -474,7 +387,7 @@ export default async function handler(req, res) {
               }))
             })
             try {
-              const data = await callClaude(enriched, 'party')
+              const data = await callOpenAI(enriched, 'party')
               if (data && Array.isArray(data.picks)) {
                 for (const pick of data.picks) {
                   if (pick.placeId && placesForMatching.some(p => p.placeId === pick.placeId)) {
@@ -503,36 +416,36 @@ export default async function handler(req, res) {
                   mapsUrl: p.placeId ? makeMapsUrl(p.placeId, p.name, p.lat, p.lng, p.googleMapsUri) : null
                 })).filter(l => l.mapsUrl)
                 return res.status(200).json({
-                  ok: true, source: 'claude', data,
+                  ok: true, source: 'openai', data,
                   meta: { nearbyPlacesCount: placesForMatching.length, nearbyLinks }
                 })
               }
-            } catch (e) { console.error('party claude error:', e.message) }
+            } catch (e) { console.error('party openai error:', e.message) }
           }
         } catch (e) { console.error('party places error:', e.message) }
       }
       // fallback: no location / not restaurant / places failed
       try {
-        const data = await callClaude(
+        const data = await callOpenAI(
           Object.assign({
             task: '为多人聚餐生成三选一。先合并所有参与者画像：找出共同可吃的菜系；把任一人的过敏和忌口作为硬性排除；预算取多人平均。'
           }, payload || {}),
           'party'
         )
         if (data && Array.isArray(data.picks)) {
-          return res.status(200).json({ ok: true, source: 'claude', data })
+          return res.status(200).json({ ok: true, source: 'openai', data })
         }
-      } catch (e) { console.error('party claude error:', e.message) }
+      } catch (e) { console.error('party openai error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.party })
     }
 
     if (action === 'chat') {
       try {
-        const data = await callClaude(payload || {}, 'chat')
+        const data = await callOpenAI(payload || {}, 'chat')
         if (data && (data.reply || data.cards || data.note)) {
-          return res.status(200).json({ ok: true, source: 'claude', data })
+          return res.status(200).json({ ok: true, source: 'openai', data })
         }
-      } catch (e) { console.error('chat claude error:', e.message) }
+      } catch (e) { console.error('chat openai error:', e.message) }
       return res.status(200).json({ ok: true, source: 'mock', data: MOCK.chat })
     }
 
@@ -542,7 +455,7 @@ export default async function handler(req, res) {
   }
 }
 
-// 精简 recommend payload：只保留 Claude 真正需要的字段，缩短 tokens 和响应时间
+// 精简 recommend payload：只保留 OpenAI 真正需要的字段，缩短 tokens 和响应时间
 function slimRecommendPayload(p) {
   const out = {}
   if (p.profile) {
@@ -710,7 +623,7 @@ async function fetchNearbyRestaurants(loc, scene) {
     .slice(0, 8)
 }
 
-// primary type → 该店大概会有的菜品线索，帮 Claude 判断
+// primary type → 该店大概会有的菜品线索，帮 OpenAI 判断
 function dishHintByType(type) {
   const t = (type || '').toLowerCase()
   const hints = {
